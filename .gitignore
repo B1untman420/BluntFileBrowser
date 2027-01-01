@@ -1,0 +1,12 @@
+# build output
+/CPP/**/x64/
+*.obj
+*.pch
+*.pdb
+*.res
+*.exe
+*.dll
+*.sfx
+*.zip
+/BluntFileBrowser/
+/BluntFileBrowser-Package/app/
