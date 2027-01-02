@@ -267,7 +267,9 @@ void ApplyDarkTitleBar(HWND hwnd)
 /* Transparent window (blurred glass):
    we ask the system compositor to draw blurred and tinted desktop behind the window.
    The window is painted with GDI (alpha = 0). So dark colors of window are added
-   to the glass, and bright text and icons are still bright. */
+   to the glass, and bright text and icons are still bright.
+   Windows 11 doesn't show the pixels with (alpha = 0), so the text would be invisible.
+   So there we use constant alpha for whole window instead: it ignores alpha of pixels. */
 
 struct CAccentPolicy
 {
@@ -284,8 +286,38 @@ struct CWinCompAttrData
   SIZE_T SizeOfData;
 };
 
+static bool IsWindows11()
+{
+  // GetVersionEx() can return the version from manifest. RtlGetVersion() returns real version
+  typedef LONG (WINAPI *Func_RtlGetVersion)(OSVERSIONINFOW *);
+  const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (!ntdll)
+    return false;
+  const Func_RtlGetVersion f = (Func_RtlGetVersion)(void *)(void (*)())GetProcAddress(ntdll, "RtlGetVersion");
+  OSVERSIONINFOW vi;
+  memset(&vi, 0, sizeof(vi));
+  vi.dwOSVersionInfoSize = sizeof(vi);
+  return f && f(&vi) == 0 && vi.dwMajorVersion >= 10 && vi.dwBuildNumber >= 22000;
+}
+
+static void ApplyConstantAlpha(HWND hwnd, bool enable)
+{
+  const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+  const LONG_PTR style2 = enable ? (style | WS_EX_LAYERED) : (style & ~(LONG_PTR)WS_EX_LAYERED);
+  if (style2 != style)
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style2);
+  if (enable)
+    SetLayeredWindowAttributes(hwnd, 0, 236, LWA_ALPHA);
+  RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+}
+
 static void ApplyTransparency(HWND hwnd, bool enable)
 {
+  if (IsWindows11())
+  {
+    ApplyConstantAlpha(hwnd, enable);
+    return;
+  }
   typedef BOOL (WINAPI *Func_SetWindowCompositionAttribute)(HWND, CWinCompAttrData *);
   const HMODULE user = GetModuleHandleW(L"user32.dll");
   if (!user)

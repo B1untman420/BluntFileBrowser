@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 - 2027-01-02
+
+### Fixed
+- Text was invisible on some PCs with the see-through window, most likely all with Windows 11. On Windows 11 the window is now see-through without blur, so that the text always shows
+
 ## 1.1.0 - 2027-01-01
 
 ### Added

@@ -192,7 +192,7 @@ $un = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BluntFileBrowse
 New-Item -Path $un -Force | Out-Null
 Set-ItemProperty $un 'DisplayName' 'BluntFileBrowser'
 Set-ItemProperty $un 'DisplayIcon' $exe
-Set-ItemProperty $un 'DisplayVersion' '1.1.0'
+Set-ItemProperty $un 'DisplayVersion' '1.1.1'
 Set-ItemProperty $un 'InstallLocation' $dst
 Set-ItemProperty $un 'Publisher' 'BluntFileBrowser'
 Set-ItemProperty $un 'UninstallString' "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dst\Uninstall.ps1`""

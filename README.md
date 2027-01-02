@@ -41,7 +41,7 @@ Run `Install.cmd` again to change your mind. `Uninstall.cmd`, or **Settings > Ap
 - **Your File Explorer pins and recent folders** appear in the sidebar, next to your drives and their free space.
 - **The right-click menu you know**, with the commands from Windows and your other programs, plus Compress, Extract, Scan and Open terminal here.
 - **Drag and drop** onto folders in the list, tabs, drives, the sidebar and the path bar.
-- **Dark everywhere**, including progress, password, replace-file and compress windows. The see-through effect can be turned off.
+- **Dark everywhere**, including progress, password, replace-file and compress windows. The see-through effect can be turned off. On Windows 11 it has no blur.
 
 ### Search
 
