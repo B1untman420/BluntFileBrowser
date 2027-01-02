@@ -1,6 +1,7 @@
 #include "AboutDialogRes.h"
 #include "../../GuiCommon.rc"
 #include "../../MyVersion.h"
+#include "BluntVersion.h"
 
 #define xc 144
 #define yc 144
@@ -22,5 +23,5 @@ CAPTION "About BluntFileBrowser"
   LTEXT  "", IDT_ABOUT_VERSION, m, 54, xc, 8
   LTEXT  "", IDT_ABOUT_DATE, m, 67, xc, 8
   LTEXT  MY_COPYRIGHT, -1, m, 80, xc, 8
-  LTEXT  "BluntFileBrowser 1.0.0 is based on 7-Zip (www.7-zip.org), the version shown above. Both are free software.", IDT_ABOUT_INFO, m, y, xc, (by - y - 1)
+  LTEXT  BLUNT_ABOUT_TEXT, IDT_ABOUT_INFO, m, y, xc, (by - y - 1)
 }

@@ -40,7 +40,7 @@ Run `Install.cmd` again to change your mind. `Uninstall.cmd`, or **Settings > Ap
 - **Tabs** that come back the next time you start. Reopen a closed one with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, or middle-click a folder to open it in a new tab.
 - **Your File Explorer pins and recent folders** appear in the sidebar, next to your drives and their free space.
 - **The right-click menu you know**, with the commands from Windows and your other programs, plus Compress, Extract, Scan and Open terminal here.
-- **Drag and drop** onto folders, tabs, drives, the sidebar and the path bar.
+- **Drag and drop** onto folders in the list, tabs, drives, the sidebar and the path bar.
 - **Dark everywhere**, including progress, password, replace-file and compress windows. The see-through effect can be turned off.
 
 ### Search
@@ -74,6 +74,12 @@ Every copy, move, compress, extract and scan is listed with its result. The list
 
 ![The list of recent operations](docs/images/history.png)
 
+### Updates
+
+Once a day the app checks GitHub for a new version and asks before it installs anything. The download is checked before it is installed, and you can keep working meanwhile. To check yourself, or to turn the daily check off, open the **...** menu.
+
+Version 1.0.0 cannot update itself. If you have it, download the new version once and run `Install.cmd`.
+
 ## Shortcuts
 
 | Keys | Action |
@@ -93,7 +99,9 @@ Every copy, move, compress, extract and scan is listed with its result. The list
 
 ## Privacy
 
-BluntFileBrowser has no accounts, ads or tracking, and it does not go online by itself. Settings are kept in the registry under `HKCU\Software\BluntFileBrowser` and `HKCU\Software\7-Zip`. Recent operations are kept in `%LOCALAPPDATA%\BluntFileBrowser`. Your antivirus may send files to its maker, depending on its own settings.
+BluntFileBrowser has no accounts, ads or tracking, and it goes online by itself for one thing only: once a day it asks GitHub for the latest version number. GitHub sees your IP address, as with any visit to the site. Nothing else about you or your files is sent. You can turn this off with **... > Check for updates once a day**.
+
+Settings are kept in the registry under `HKCU\Software\BluntFileBrowser` and `HKCU\Software\7-Zip`. Recent operations are kept in `%LOCALAPPDATA%\BluntFileBrowser`. Your antivirus may send files to its maker, depending on its own settings.
 
 ## Build it yourself
 

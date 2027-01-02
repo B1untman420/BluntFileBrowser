@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 - 2027-01-01
+
+### Added
+- Updates: the app checks GitHub once a day, asks first, verifies the download and installs it without closing open windows. The daily check can be turned off in the "..." menu, which also has "Check for updates..."
+- The version number is shown in Settings > Apps
+
+### Fixed
+- Files and folders can be dragged onto a folder in the same list
+
 ## 1.0.0 - 2027-01-01
 
 First public release, based on 7-Zip 26.07.

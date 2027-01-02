@@ -30,6 +30,8 @@
 #include "BluntExtract.h"
 #include "BluntScan.h"
 #include "BluntUI.h"
+#include "BluntUpdate.h"
+#include "BluntVersion.h"
 #include "MyLoadMenu.h"
 #include "ProgressDialog2Res.h"
 #include "resource.h"
@@ -104,6 +106,7 @@ static const int k_Center_W = 348;
 
 static const UINT_PTR k_Timer_Drives = 0xB101;
 static const UINT_PTR k_Timer_Search = 0xB102;
+static const UINT_PTR k_Timer_Update = 0xB103;
 static const UINT k_Msg_SearchKey = WM_APP + 0x217; // wParam : virtual key
 static const UINT k_Msg_AddrCommit = WM_APP + 0x213;
 static const UINT k_Msg_Import = WM_APP + 0x214; // lParam : (CImportResult *)
@@ -134,6 +137,7 @@ static bool g_ScanEnabled = true;
 static bool g_Transparent = true;
 static bool g_ShowHidden = true;
 static bool g_RestoreTabs = true;
+static bool g_AutoUpdate = true;
 static UStringVector g_Pins;
 
 static UStringVector g_HiddenPins; // pins of File Explorer that were removed from sidebar by user
@@ -179,6 +183,7 @@ static void Settings_Load()
   Settings_LoadBool(key, L"Transparent", g_Transparent);
   Settings_LoadBool(key, L"ShowHidden", g_ShowHidden);
   Settings_LoadBool(key, L"RestoreTabs", g_RestoreTabs);
+  Settings_LoadBool(key, L"AutoUpdate", g_AutoUpdate);
   Settings_LoadList(key, L"Pins", g_Pins);
   Settings_LoadList(key, L"HiddenPins", g_HiddenPins);
   RegCloseKey(key);
@@ -210,6 +215,7 @@ static void Settings_Save()
   Settings_SaveBool(key, L"Transparent", g_Transparent);
   Settings_SaveBool(key, L"ShowHidden", g_ShowHidden);
   Settings_SaveBool(key, L"RestoreTabs", g_RestoreTabs);
+  Settings_SaveBool(key, L"AutoUpdate", g_AutoUpdate);
   Settings_SaveList(key, L"Pins", g_Pins);
   Settings_SaveList(key, L"HiddenPins", g_HiddenPins);
   RegCloseKey(key);
@@ -1440,7 +1446,7 @@ static UString Op_GetProgressText(const COp &op)
   if (op.State == k_Op_Scanning)
     return op.Detail;
   if (op.External)
-    return UString(L"Running in its own window");
+    return op.Detail.IsEmpty() ? UString(L"Running in its own window") : op.Detail;
   if (op.Paused)
     s = L"Paused";
   if (op.Total != 0 && op.Total != (UInt64)(Int64)-1)
@@ -2112,6 +2118,237 @@ static void Scan_OnDone(CScanResult *res)
   delete res;
 }
 
+
+
+// ---------- updates ----------
+
+static const UINT k_Msg_Update = WM_APP + 0x219; // lParam : (CUpdateJob *)
+
+struct CUpdateJob
+{
+  HWND Wnd;
+  bool Manual;   // the user has called the command
+  bool Install;  // download and install. Otherwise it only checks
+  int OpId;
+  CUpdateInfo Info;
+  UString Error;
+  CUpdateJob(): Wnd(NULL), Manual(false), Install(false), OpId(0) {}
+};
+
+static bool g_Update_Running;
+
+static DWORD WINAPI Update_Thread(LPVOID param)
+{
+  CUpdateJob *job = (CUpdateJob *)param;
+  if (!job->Install)
+    job->Error = Update_Check(job->Info);
+  else
+  {
+    UString dir;
+    job->Error = Update_Download(job->Info, dir);
+    if (job->Error.IsEmpty())
+      job->Error = Update_Install(dir);
+  }
+  if (!PostMessageW(job->Wnd, k_Msg_Update, 0, (LPARAM)job))
+    delete job;
+  return 0;
+}
+
+static void Update_StartThread(CUpdateJob *job)
+{
+  job->Wnd = g_Main;
+  const HANDLE h = CreateThread(NULL, 0, Update_Thread, job, 0, NULL);
+  g_Update_Running = (h != NULL);
+  if (h)
+    CloseHandle(h);
+  else
+    delete job;
+}
+
+static UInt32 Update_GetDay()
+{
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  const UInt64 v = ((UInt64)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+  return (UInt32)(v / ((UInt64)10000000 * 24 * 3600));
+}
+
+static DWORD Update_LoadDay()
+{
+  DWORD v = 0, size = sizeof(v);
+  if (RegGetValueW(HKEY_CURRENT_USER, k_RegPath, L"UpdateCheckDay", RRF_RT_REG_DWORD, NULL, &v, &size) != ERROR_SUCCESS)
+    return 0;
+  return v;
+}
+
+static void Update_SaveValue(const wchar_t *name, DWORD type, const void *data, DWORD size)
+{
+  HKEY key;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, k_RegPath, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS)
+    return;
+  RegSetValueExW(key, name, 0, type, (const BYTE *)data, size);
+  RegCloseKey(key);
+}
+
+// automatic check: once a day
+static void Update_AutoCheck()
+{
+  if (!g_AutoUpdate || g_Update_Running || !Update_IsInstalledCopy())
+    return;
+  const DWORD day = Update_GetDay();
+  if (Update_LoadDay() == day)
+    return;
+  Update_SaveValue(L"UpdateCheckDay", REG_DWORD, &day, sizeof(day));
+  Update_StartThread(new CUpdateJob);
+}
+
+static void Update_ManualCheck()
+{
+  if (g_Update_Running)
+  {
+    MessageBoxW(g_Main, L"The update is in progress already.", BLUNT_APP_NAME, MB_ICONINFORMATION);
+    return;
+  }
+  CUpdateJob *job = new CUpdateJob;
+  job->Manual = true;
+  Update_StartThread(job);
+}
+
+static bool Update_IsSkipped(const UString &version)
+{
+  wchar_t s[64];
+  DWORD size = sizeof(s);
+  return RegGetValueW(HKEY_CURRENT_USER, k_RegPath, L"UpdateSkip", RRF_RT_REG_SZ, NULL, s, &size) == ERROR_SUCCESS
+      && version == s;
+}
+
+static void Update_OnChecked(const CUpdateJob &job)
+{
+  if (!job.Error.IsEmpty())
+  {
+    if (job.Manual)
+      MessageBoxW(g_Main, job.Error, BLUNT_APP_NAME L" - Update", MB_ICONWARNING);
+    return;
+  }
+  const UString cur = GetUnicodeString(AString(BLUNT_VERSION));
+  if (!job.Info.IsNewer)
+  {
+    if (job.Manual)
+    {
+      UString m (L"You have the latest version: ");
+      m += cur;
+      MessageBoxW(g_Main, m, BLUNT_APP_NAME L" - Update", MB_ICONINFORMATION);
+    }
+    return;
+  }
+  if (!job.Manual)
+  {
+    if (Update_IsSkipped(job.Info.Version))
+      return;
+    if (!IsWindowEnabled(g_Main))
+    {
+      // another message is open now, so we ask after the next check
+      const DWORD day = 0;
+      Update_SaveValue(L"UpdateCheckDay", REG_DWORD, &day, sizeof(day));
+      return;
+    }
+  }
+  UString m (L"BluntFileBrowser ");
+  m += job.Info.Version;
+  m += L" is available. You have ";
+  m += cur;
+  m += L".\n\n";
+  if (!Update_IsInstalledCopy())
+  {
+    // this copy was not installed by installer
+    m += L"Do you want to open the download page?";
+    if (MessageBoxW(g_Main, m, BLUNT_APP_NAME L" - Update", MB_ICONQUESTION | MB_YESNO) == IDYES)
+      ShellExecuteW(g_Main, NULL, BLUNT_RELEASES_PAGE, NULL, NULL, SW_SHOWNORMAL);
+    return;
+  }
+  m += L"Do you want to install it now? You can keep working while it installs.";
+  if (!job.Manual)
+    m += L"\n\nIf you choose No, you will be asked again only for the next version.";
+  if (MessageBoxW(g_Main, m, BLUNT_APP_NAME L" - Update", MB_ICONQUESTION | MB_YESNO) != IDYES)
+  {
+    if (!job.Manual)
+      Update_SaveValue(L"UpdateSkip", REG_SZ, job.Info.Version.Ptr(),
+          (job.Info.Version.Len() + 1) * (DWORD)sizeof(wchar_t));
+    return;
+  }
+  if (!g_Main)
+    return;
+  CUpdateJob *job2 = new CUpdateJob;
+  job2->Install = true;
+  job2->Info = job.Info;
+  job2->OpId = g_Op_NextId++;
+  {
+    COp &op = g_Ops.AddNew();
+    op.Id = job2->OpId;
+    op.External = true;
+    op.Title = L"Updating to version ";
+    op.Title += job.Info.Version;
+    op.Detail = L"Downloading and installing...";
+  }
+  Op_Trim();
+  Update_StartThread(job2);
+  Center_Show(true);
+  Center_Update();
+}
+
+static void Update_OnInstalled(const CUpdateJob &job)
+{
+  const int index = Op_Find(job.OpId);
+  if (index >= 0)
+  {
+    COp &op = g_Ops[(unsigned)index];
+    op.State = job.Error.IsEmpty() ? k_Op_Done : k_Op_Errors;
+    op.Detail = job.Error.IsEmpty() ? UString(L"Installed") : job.Error;
+    Hist_Add(op);
+    Center_Update();
+  }
+  if (!job.Error.IsEmpty())
+  {
+    UString m = job.Error;
+    m += L"\n\nYour current version still works. Do you want to open the download page?";
+    if (MessageBoxW(g_Main, m, BLUNT_APP_NAME L" - Update", MB_ICONWARNING | MB_YESNO) == IDYES)
+      ShellExecuteW(g_Main, NULL, BLUNT_RELEASES_PAGE, NULL, NULL, SW_SHOWNORMAL);
+    return;
+  }
+  UString m (L"Version ");
+  m += job.Info.Version;
+  m += L" is installed. ";
+  if (Op_GetRunning())
+  {
+    m += L"It starts when you open BluntFileBrowser the next time.";
+    MessageBoxW(g_Main, m, BLUNT_APP_NAME L" - Update", MB_ICONINFORMATION);
+    return;
+  }
+  m += L"Do you want to restart BluntFileBrowser now?";
+  if (MessageBoxW(g_Main, m, BLUNT_APP_NAME L" - Update", MB_ICONQUESTION | MB_YESNO) != IDYES || !g_Main)
+    return;
+  wchar_t exe[MAX_PATH + 2];
+  const DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", exe, MAX_PATH);
+  if (len == 0 || len >= MAX_PATH)
+    return;
+  // the file of running program was renamed by installer
+  UString path (exe);
+  path += L"\\Programs\\BluntFileBrowser\\BluntFileBrowser.exe";
+  g_Session_Enabled = true; // new process opens the tabs of this window
+  Session_Save();
+  if ((INT_PTR)ShellExecuteW(g_Main, NULL, path, NULL, NULL, SW_SHOWNORMAL) > 32)
+    PostMessageW(g_Main, WM_CLOSE, 0, 0);
+}
+
+static void Update_OnMessage(CUpdateJob *job)
+{
+  g_Update_Running = false;
+  if (job->Install)
+    Update_OnInstalled(*job);
+  else
+    Update_OnChecked(*job);
+  delete job;
+}
 
 
 // ---------- commands of File Explorer menu ----------
@@ -3998,6 +4235,9 @@ static void ShowMainMenu(POINT ptScreen)
   AppendMenuW(popup, MF_STRING | (g_Center_Visible ? MF_CHECKED : 0), IDM_BLUNT_STATUS_CENTER, L"Status Center");
   AppendMenuW(popup, MF_STRING, IDM_BLUNT_HISTORY, L"Recent operations...");
   AppendMenuW(popup, MF_STRING | (g_Transparent ? MF_CHECKED : 0), IDM_BLUNT_TRANSPARENT, L"Transparent window");
+  AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(popup, MF_STRING, IDM_BLUNT_UPDATE, L"Check for updates...");
+  AppendMenuW(popup, MF_STRING | (g_AutoUpdate ? MF_CHECKED : 0), IDM_BLUNT_AUTO_UPDATE, L"Check for updates once a day");
   TrackPopupMenu(popup, TPM_RIGHTALIGN | TPM_TOPALIGN, ptScreen.x, ptScreen.y, 0, g_Main, NULL);
   // the submenus are owned by main menu. So we remove them before destroying.
   for (int i = num; i != 0;)
@@ -4092,6 +4332,11 @@ bool Chrome_OnCommand(unsigned id)
         g_ClosedTabs.DeleteBack();
         Tab_OpenPath(path);
       }
+      return true;
+    case IDM_BLUNT_UPDATE: Update_ManualCheck(); return true;
+    case IDM_BLUNT_AUTO_UPDATE:
+      g_AutoUpdate = !g_AutoUpdate;
+      Settings_Save();
       return true;
     case IDM_BLUNT_RESTORE_TABS:
       g_RestoreTabs = !g_RestoreTabs;
@@ -5173,6 +5418,7 @@ void Chrome_Create(HWND mainWindow)
 
   Hist_Trim();
   SetTimer(mainWindow, k_Timer_Drives, 20000, NULL);
+  SetTimer(mainWindow, k_Timer_Update, 8000, NULL);
   Drives_Start();
   Import_Start();
 }
@@ -5185,6 +5431,7 @@ void Chrome_Destroy()
   if (g_FindWnd)
     DestroyWindow(g_FindWnd);
   KillTimer(g_Main, k_Timer_Search);
+  KillTimer(g_Main, k_Timer_Update);
   KillTimer(g_Main, k_Timer_Drives);
   OleFlushClipboard(); // copied files can be pasted after the program exits
   ScanEngine_Shutdown();
@@ -5315,6 +5562,13 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
         Drives_Start();
         return true;
       }
+      if (wParam == k_Timer_Update)
+      {
+        // next checks are for the window that is open for some days
+        SetTimer(hwnd, k_Timer_Update, 3600 * 1000, NULL);
+        Update_AutoCheck();
+        return true;
+      }
       if (wParam == k_Timer_Search)
       {
         Search_ApplyFilter();
@@ -5439,6 +5693,11 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
       if (message == k_Msg_AddrCommit)
       {
         Addr_Commit(wParam != 0);
+        return true;
+      }
+      if (message == k_Msg_Update)
+      {
+        Update_OnMessage((CUpdateJob *)lParam);
         return true;
       }
       if (message == k_Msg_SearchKey)

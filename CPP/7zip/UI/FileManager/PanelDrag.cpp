@@ -1930,6 +1930,28 @@ PositionCursor() sets
   m_DropHighlighted_SubFolderName
   m_DropHighlighted_SelectionIndex
 */
+/* BluntFileBrowser: returns false, if (paths) are in (folder) already,
+   or if (folder) is one of (paths) or it's inside one of (paths).
+   (folder) has path separator at the end */
+static bool CanDropToFolder(const UStringVector &paths, const UString &folder)
+{
+  FOR_VECTOR (i, paths)
+  {
+    UString s = paths[i];
+    if (s.IsEmpty())
+      continue;
+    const int slash = s.ReverseFind_PathSepar();
+    if (folder.IsEqualTo_NoCase(s.Left((unsigned)(slash + 1))))
+      return false;
+    if (!IS_PATH_SEPAR(s.Back()))
+      s.Add_PathSepar();
+    if (folder.IsPrefixedBy_NoCase(s))
+      return false;
+  }
+  return true;
+}
+
+
 void CDropTarget::PositionCursor(const POINTL &ptl)
 {
   RemoveSelection();
@@ -1961,7 +1983,34 @@ void CDropTarget::PositionCursor(const POINTL &ptl)
             m_Panel = panel;
             m_IsAppTarget = false;
             if ((int)i == SrcPanelIndex)
-              return; // we don't allow to drop to source panel
+            {
+              /* we don't allow to drop to the current folder of source panel.
+                 BluntFileBrowser: but the folders in that list are usual drop targets */
+              if (!panel->IsFSFolder() || ::WindowFromPoint(pt) != (HWND)panel->_listView)
+                return;
+              LVHITTESTINFO info;
+              POINT pt3 = pt;
+              panel->_listView.ScreenToClient(&pt3);
+              info.pt = pt3;
+              const int index = ListView_HitTest(panel->_listView, &info);
+              if (index < 0)
+                return;
+              const unsigned realIndex = panel->GetRealItemIndex(index);
+              if (realIndex == kParentIndex || !panel->IsItem_Folder(realIndex))
+                return;
+              UString path = panel->GetItemFullPath(realIndex);
+              if (path.IsEmpty())
+                return;
+              if (!IS_PATH_SEPAR(path.Back()))
+                path.Add_PathSepar();
+              if (!CanDropToFolder(m_SourcePaths, path))
+                return;
+              m_ChromePath = path;
+              m_PanelDropIsAllowed = true;
+              ListView_SetItemState_DropHighlighted(panel->_listView, index, true);
+              panel->m_DropHighlighted_SelectionIndex = index;
+              return;
+            }
             break;
           }
         }
@@ -1973,19 +2022,8 @@ void CDropTarget::PositionCursor(const POINTL &ptl)
     UString path;
     if (NBlunt::Chrome_GetDropFolder(pt, path))
     {
-      FOR_VECTOR (i, m_SourcePaths)
-      {
-        UString s = m_SourcePaths[i];
-        if (s.IsEmpty())
-          continue;
-        const int slash = s.ReverseFind_PathSepar();
-        if (path.IsEqualTo_NoCase(s.Left((unsigned)(slash + 1))))
-          return; // the files are already in that folder
-        if (!IS_PATH_SEPAR(s.Back()))
-          s.Add_PathSepar();
-        if (path.IsPrefixedBy_NoCase(s))
-          return; // we can't drop folder to itself
-      }
+      if (!CanDropToFolder(m_SourcePaths, path))
+        return;
       m_ChromePath = path;
       m_IsAppTarget = false;
       m_Panel = &App->Panels[App->LastFocusedPanel];

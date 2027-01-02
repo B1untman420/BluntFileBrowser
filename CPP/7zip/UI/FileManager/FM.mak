@@ -6,7 +6,7 @@ CFLAGS = $(CFLAGS) \
 !IFDEF UNDER_CE
 LIBS = $(LIBS) ceshell.lib Commctrl.lib
 !ELSE
-LIBS = $(LIBS) comctl32.lib htmlhelp.lib comdlg32.lib Mpr.lib Gdi32.lib uxtheme.lib dwmapi.lib shlwapi.lib
+LIBS = $(LIBS) comctl32.lib htmlhelp.lib comdlg32.lib Mpr.lib Gdi32.lib uxtheme.lib dwmapi.lib shlwapi.lib winhttp.lib bcrypt.lib
 CFLAGS = $(CFLAGS) -DZ7_DEVICE_FILE
 LFLAGS = $(LFLAGS) /DELAYLOAD:mpr.dll
 LIBS = $(LIBS) delayimp.lib
@@ -19,6 +19,7 @@ FM_OBJS = \
   $O\BluntScan.obj \
   $O\BluntShell.obj \
   $O\BluntUI.obj \
+  $O\BluntUpdate.obj \
   $O\BrowseDialog.obj \
   $O\BrowseDialog2.obj \
   $O\ClassDefs.obj \

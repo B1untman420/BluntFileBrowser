@@ -28,6 +28,9 @@ about a second, a list shows what is done and what is left; untick to skip.
 Search: type in the box at the top right (Ctrl+F) to filter the folder, and press
 Enter to search all subfolders. Press F1 in the app for all shortcuts.
 
+Updates: the app asks GitHub once a day if there is a new version, and it asks you
+before it installs one. To check now or to turn this off, open the "..." menu.
+
 Recent operations: open the "..." menu > "Recent operations". The list is kept
 only on this PC, and "Clear list" empties it.
 

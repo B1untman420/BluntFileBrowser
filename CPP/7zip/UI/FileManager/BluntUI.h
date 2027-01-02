@@ -30,6 +30,8 @@
 #define IDM_BLUNT_SHOW_HIDDEN   1017
 #define IDM_BLUNT_TERMINAL      1018
 #define IDM_BLUNT_RESTORE_TABS  1019
+#define IDM_BLUNT_UPDATE        1020
+#define IDM_BLUNT_AUTO_UPDATE   1021
 
 class CPanel;
 

@@ -9,14 +9,17 @@
 #  - opens .zip, .rar, .7z and other archives, if no other program opens them
 #    (Full mode or -TakeArchives : also if another program opens them now)
 # Run it again at any time to change the mode.
-param([ValidateSet('', 'Full', 'Beside')][string]$Mode = '', [switch]$TakeArchives)
+#  - Install.ps1 -Update : used by the updater of the app. It doesn't change what opens
+#    folders, Win+E and archives, and it doesn't close open windows: they use the old version until they are closed.
+param([ValidateSet('', 'Full', 'Beside')][string]$Mode = '', [switch]$TakeArchives, [switch]$Update)
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot 'app'
 $dst = Join-Path $env:LOCALAPPDATA 'Programs\BluntFileBrowser'
 $exe = Join-Path $dst 'BluntFileBrowser.exe'
+if ($Update -and -not (Test-Path (Join-Path $src 'BluntFileBrowser.exe'))) { throw 'The "app" folder is missing.' }
 if (-not (Test-Path (Join-Path $src 'BluntFileBrowser.exe'))) { Write-Host 'The "app" folder is missing next to this script.' -ForegroundColor Red; exit 1 }
 
-if (-not $Mode) {
+if (-not $Mode -and -not $Update) {
   Write-Host ''
   Write-Host 'How do you want to use BluntFileBrowser?' -ForegroundColor Cyan
   Write-Host ''
@@ -32,10 +35,36 @@ if (-not $Mode) {
 $full = ($Mode -eq 'Full')
 if ($full) { $TakeArchives = $true }
 
-Get-Process BluntFileBrowser, BzG, 7zG -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dst\*" } | Stop-Process -Force
-Start-Sleep -Milliseconds 500
 New-Item -ItemType Directory -Force $dst | Out-Null
-Copy-Item (Join-Path $src '*') $dst -Recurse -Force
+# files that were in use in previous update
+Get-ChildItem -LiteralPath $dst -Filter '*.old-*' | Remove-Item -Force -ErrorAction SilentlyContinue
+if ($Update) {
+  # Windows allows to rename the file of a running program, but not to replace it
+  $moved = @()
+  try {
+    foreach ($f in Get-ChildItem -LiteralPath $src -File) {
+      $t = Join-Path $dst $f.Name
+      if (Test-Path -LiteralPath $t) {
+        $o = "$t.old-$([DateTime]::Now.Ticks)"
+        Move-Item -LiteralPath $t -Destination $o
+        $moved += , @($t, $o)
+      }
+      Copy-Item -LiteralPath $f.FullName -Destination $t
+    }
+  } catch {
+    # all files of previous version are returned
+    foreach ($m in $moved) {
+      Remove-Item -LiteralPath $m[0] -Force -ErrorAction SilentlyContinue
+      Move-Item -LiteralPath $m[1] -Destination $m[0] -Force
+    }
+    throw
+  }
+  foreach ($m in $moved) { Remove-Item -LiteralPath $m[1] -Force -ErrorAction SilentlyContinue }
+} else {
+  Get-Process BluntFileBrowser, BzG, 7zG -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dst\*" } | Stop-Process -Force
+  Start-Sleep -Milliseconds 500
+  Copy-Item (Join-Path $src '*') $dst -Recurse -Force
+}
 Copy-Item (Join-Path $PSScriptRoot 'Uninstall.ps1') $dst -Force
 # files of older versions that have new names now
 foreach ($old in '7zG.exe', '7z.dll', '7-Zip-License.txt') { Remove-Item (Join-Path $dst $old) -Force -ErrorAction SilentlyContinue }
@@ -48,6 +77,7 @@ foreach ($t in 'Directory', 'Drive') {
   Set-ItemProperty -Path "$cls\$t\shell\BluntFileBrowser" -Name 'Icon' -Value "`"$exe`""
   Set-Item -Path "$cls\$t\shell\BluntFileBrowser\command" -Value "`"$exe`" `"%1`""
   # default command: what a double click on a folder does
+  if ($Update) { continue }
   if ($full) { Set-Item -Path "$cls\$t\shell" -Value 'BluntFileBrowser' }
   elseif ((Get-Item "$cls\$t\shell").GetValue('') -eq 'BluntFileBrowser') {
     & reg.exe delete "HKCU\Software\Classes\$t\shell" /ve /f | Out-Null
@@ -56,7 +86,8 @@ foreach ($t in 'Directory', 'Drive') {
 # Win+E
 $weRoot = "$cls\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}"
 $we = "$weRoot\shell\opennewwindow\command"
-if ($full) {
+if ($Update) {
+} elseif ($full) {
   New-Item -Path $we -Force | Out-Null
   Set-Item -LiteralPath $we -Value "`"$exe`""
   New-ItemProperty -LiteralPath $we -Name 'DelegateExecute' -Value '' -PropertyType String -Force | Out-Null
@@ -128,6 +159,8 @@ foreach ($t in '7z', 'zip', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', 'tbz', 'xz
   Set-ItemProperty -Path "$cls\.$t\OpenWithProgids" -Name $id -Value ''
   Set-ItemProperty -Path "$cls\Applications\BluntFileBrowser.exe\SupportedTypes" -Name ".$t" -Value ''
   Set-ItemProperty -Path "$cap\FileAssociations" -Name ".$t" -Value $id
+  # the update doesn't change the programs that open archives
+  if ($Update) { continue }
   # in mode "Beside" the program that was replaced before gets its files back
   $wasTaken = (Get-Item "$cls\.$t").GetValueNames() -contains 'BluntFileBrowser.old'
   $hadOther = (-not $TakeArchives) -and $wasTaken
@@ -151,6 +184,7 @@ Set-ItemProperty -Path 'HKCU:\Software\RegisteredApplications' -Name 'BluntFileB
 # shortcuts
 $ws = New-Object -ComObject WScript.Shell
 foreach ($lnk in (Join-Path ([Environment]::GetFolderPath('Desktop')) 'BluntFileBrowser.lnk'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'BluntFileBrowser.lnk')) {
+  if ($Update -and -not (Test-Path -LiteralPath $lnk)) { continue } # the user has deleted it
   $s = $ws.CreateShortcut($lnk); $s.TargetPath = $exe; $s.WorkingDirectory = $dst; $s.Save()
 }
 # Apps & features entry
@@ -158,6 +192,7 @@ $un = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BluntFileBrowse
 New-Item -Path $un -Force | Out-Null
 Set-ItemProperty $un 'DisplayName' 'BluntFileBrowser'
 Set-ItemProperty $un 'DisplayIcon' $exe
+Set-ItemProperty $un 'DisplayVersion' '1.1.0'
 Set-ItemProperty $un 'InstallLocation' $dst
 Set-ItemProperty $un 'Publisher' 'BluntFileBrowser'
 Set-ItemProperty $un 'UninstallString' "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dst\Uninstall.ps1`""

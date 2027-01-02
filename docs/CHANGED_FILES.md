@@ -17,6 +17,9 @@ These files were added or changed for BluntFileBrowser between 2026-12-30 and 20
 - `CPP/7zip/UI/FileManager/BluntShell.h`
 - `CPP/7zip/UI/FileManager/BluntUI.cpp`
 - `CPP/7zip/UI/FileManager/BluntUI.h`
+- `CPP/7zip/UI/FileManager/BluntUpdate.cpp`
+- `CPP/7zip/UI/FileManager/BluntUpdate.h`
+- `CPP/7zip/UI/FileManager/BluntVersion.h`
 
 ## Changed
 
