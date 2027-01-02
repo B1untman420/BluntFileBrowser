@@ -4,7 +4,7 @@
 
 ### Added
 - Download manager for links, magnet links and torrents: pause and continue, categories, speed limit, slow mode, and a scan of finished files. It uses aria2
-- BluntTree: a folder list next to a map of tiles that shows what takes up space
+- BluntTree: shows what takes up space as a simple list and a map of large tiles, colored by file type, with a "Biggest files" view
 - A Settings window with search
 - Sidebar sections for cloud folders, Linux (WSL), the network and color tags. Each section can be closed or hidden
 - Color tags for files and folders. Click a tag to list its files, also after they were renamed or moved on the same drive

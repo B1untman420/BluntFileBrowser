@@ -17,9 +17,10 @@
 
 namespace NBlunt {
 
-static const int k_Top_H = 56;
-static const int k_Bottom_H = 32;
-static const int k_Row_H = 30;
+static const int k_Top_H = 108;
+static const int k_Bottom_H = 60;
+static const int k_Row_H = 46;
+static const unsigned k_NumBiggest = 200;
 static const unsigned k_NumThreads = 4;
 static const UInt64 k_MinFileSize = 1 << 20; // smaller files are shown as one item for each folder
 static const UInt32 k_None = 0xFFFFFFFF;
@@ -101,16 +102,35 @@ static CRecordVector<UInt32> g_Items; // the list for current folder
 static CRecordVector<CHit> g_Hits, g_Tiles;
 static CScroll g_TreeScroll;
 static int g_TreeHot;
+static bool g_BiggestMode; // the list of biggest files in current folder and its subfolders
 static int g_ListPercent = 38;
 static bool g_Splitting;
 static HBITMAP g_MapBmp;
 static int g_MapW, g_MapH;
 static UInt32 g_MapNode = k_None;
 
-enum { k_Hit_None, k_Hit_Up, k_Hit_Drives, k_Hit_Rescan, k_Hit_Show, k_Hit_Item };
+enum { k_Hit_None, k_Hit_Up, k_Hit_Drives, k_Hit_Rescan, k_Hit_Item, k_Hit_Folders, k_Hit_Biggest, k_Hit_Open, k_Hit_Show, k_Hit_Delete };
 
 
 // ---------- scan ----------
+
+// 1234567 -> 1,234,567
+static void AddNumber(UString &s, UInt64 v)
+{
+  wchar_t temp[32];
+  unsigned i = Z7_ARRAY_SIZE(temp) - 1, digits = 0;
+  temp[i] = 0;
+  do
+  {
+    if (digits != 0 && digits % 3 == 0)
+      temp[--i] = L',';
+    temp[--i] = (wchar_t)(L'0' + (unsigned)(v % 10));
+    v /= 10;
+    digits++;
+  }
+  while (v != 0);
+  s += &temp[i];
+}
 
 struct CFoundEntry
 {
@@ -191,9 +211,10 @@ static void ScanDir(CScan &scan, UInt32 node)
   }
   if (numSmall != 0)
   {
-    wchar_t s[64];
-    swprintf_s(s, L"%u smaller files", (unsigned)numSmall);
-    scan.AddNode(node, numSmall == 1 ? L"1 smaller file" : s, smallSize, k_Kind_Small, numSmall);
+    UString s;
+    AddNumber(s, numSmall);
+    s += L" smaller files";
+    scan.AddNode(node, numSmall == 1 ? L"1 smaller file" : s.Ptr(), smallSize, k_Kind_Small, numSmall);
   }
   LeaveCriticalSection(&scan.CS);
 }
@@ -322,67 +343,152 @@ static COLORREF Shade(COLORREF c, int percents)
   return RGB(GetRValue(c) * percents / 100, GetGValue(c) * percents / 100, GetBValue(c) * percents / 100);
 }
 
-static COLORREF GetFileColor(const wchar_t *name)
+struct CFileKind
 {
-  static const struct { const char *Exts; COLORREF Color; } k_Types[] =
+  const char *Exts;
+  const wchar_t *Name;   // for one file
+  const wchar_t *Legend;
+  wchar_t Glyph;
+  COLORREF Color;
+};
+
+static const CFileKind k_Kinds[] =
+{
+  { "", L"Folder", L"Folders", 0xEC50, RGB(70, 105, 150) },
+  { " mp4 mkv avi mov wmv webm flv m4v mpg ts ", L"Video", L"Videos", 0xE714, RGB(170, 80, 190) },
+  { " mp3 flac wav ogg m4a aac wma wem bnk ", L"Music", L"Music", 0xE8D6, RGB(210, 95, 145) },
+  { " jpg jpeg png gif webp bmp psd heic tif dds tga ", L"Picture", L"Pictures", 0xE91B, RGB(70, 150, 90) },
+  { " bzip 7z zip rar tar gz bz2 xz zst cab iso img vhd vhdx vmdk pak rpf ", L"Archive", L"Archives", 0xE7B8, RGB(200, 125, 45) },
+  { " exe dll sys msi lib pdb obj so node elf ", L"Program", L"Programs", 0xECAA, RGB(50, 145, 190) },
+  { " pdf doc docx xls xlsx ppt pptx txt log csv json xml db sqlite ", L"Document", L"Documents", 0xE8A5, RGB(165, 150, 55) },
+  { "", L"File", L"Other files", 0xE7C3, RGB(95, 102, 115) }
+};
+static const unsigned k_NumKinds = Z7_ARRAY_SIZE(k_Kinds);
+
+static unsigned GetKind(UInt32 node)
+{
+  const UInt32 kind = g_Tree->Nodes[node].Kind;
+  if (kind == k_Kind_Dir)
+    return 0;
+  if (kind == k_Kind_File)
   {
-    { " mp4 mkv avi mov wmv webm flv m4v mpg ts ", RGB(190, 90, 210) },
-    { " mp3 flac wav ogg m4a aac wma wem bnk ", RGB(230, 120, 170) },
-    { " jpg jpeg png gif webp bmp psd heic tif dds tga ", RGB(90, 180, 110) },
-    { " bzip 7z zip rar tar gz bz2 xz zst cab iso img vhd vhdx vmdk pak rpf ", RGB(225, 150, 60) },
-    { " exe dll sys msi lib pdb obj so node ", RGB(80, 145, 230) },
-    { " pdf doc docx xls xlsx ppt pptx txt log csv json xml db sqlite ", RGB(210, 190, 80) }
-  };
-  const wchar_t *dot = wcsrchr(name, L'.');
-  if (dot && wcslen(dot) < 12)
-  {
-    AString ext (" ");
-    for (dot++; *dot; dot++)
-      ext += (char)(*dot < 127 ? MyCharLower_Ascii((char)*dot) : '?');
-    ext += ' ';
-    for (unsigned i = 0; i < Z7_ARRAY_SIZE(k_Types); i++)
-      if (strstr(k_Types[i].Exts, ext))
-        return k_Types[i].Color;
+    const wchar_t *dot = wcsrchr(g_Tree->GetName(node), L'.');
+    if (dot && wcslen(dot) < 12)
+    {
+      AString ext (" ");
+      for (dot++; *dot; dot++)
+        ext += (char)(*dot < 127 ? MyCharLower_Ascii((char)*dot) : '?');
+      ext += ' ';
+      for (unsigned i = 1; i + 1 < k_NumKinds; i++)
+        if (strstr(k_Kinds[i].Exts, ext))
+          return i;
+    }
   }
-  return RGB(110, 120, 135);
+  return k_NumKinds - 1;
 }
 
-static void Map_Layout(HDC dc, UInt32 parent, RECT r, unsigned depth);
-
-static void Map_Tile(HDC dc, UInt32 node, const RECT &r, unsigned depth)
+static UString GetPercents(UInt64 size, UInt64 total)
 {
+  const unsigned v = total ? (unsigned)((double)size * 100 / (double)total + 0.5) : 0;
+  if (v == 0)
+    return UString(L"under 1%");
+  UString s;
+  s.Add_UInt32(v);
+  s += L'%';
+  return s;
+}
+
+struct CTile
+{
+  UInt32 Node; // k_None : group of small items
+  UInt64 Size;
+};
+
+static void Map_Tile(HDC dc, const CTile &tile, const RECT &rSpec, unsigned numSmall)
+{
+  const RECT r = { rSpec.left + 1, rSpec.top + 1, rSpec.right - 1, rSpec.bottom - 1 };
   const int w = r.right - r.left, h = r.bottom - r.top;
   if (w <= 0 || h <= 0)
     return;
-  const CNode &n = g_Tree->Nodes[node];
-  const bool isDir = (n.Kind == k_Kind_Dir);
-  Hit_Add(g_Tiles, r, 1, (int)node); // the smallest tile is last
-  const COLORREF color = isDir ? RGB(38 + depth * 8, 44 + depth * 8, 54 + depth * 8) :
-      n.Kind == k_Kind_Small ? RGB(74, 78, 86) : GetFileColor(g_Tree->GetName(node));
-  FillR(dc, r, Shade(color, 55));
-  const RECT r2 = { r.left, r.top, r.right - 1, r.bottom - 1 };
-  FillR(dc, r2, isDir ? color : Shade(color, 78));
-  const bool text = (w > S(44) && h > S(18));
-  if (text)
+  const bool group = (tile.Node == k_None);
+  const unsigned kind = group ? k_NumKinds - 1 : GetKind(tile.Node);
+  const COLORREF color = group ? RGB(62, 66, 74) : k_Kinds[kind].Color;
+  RoundR(dc, r, S(8), color, Shade(color, 85));
+  if (!group)
+    Hit_Add(g_Tiles, rSpec, 1, (int)tile.Node);
+  UString name;
+  if (group)
   {
-    const RECT rt = MakeRect(r.left + S(5), r.top + S(1), w - S(10), S(17));
-    Text(dc, g_FontSmall, RGB(255, 255, 255), rt, g_Tree->GetName(node), DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
-    if (!isDir && h > S(38))
-      Text(dc, g_FontSmall, RGB(225, 225, 225), MakeRect(r.left + S(5), r.top + S(18), w - S(10), S(17)), FormatSize(n.Size), DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+    name.Add_UInt32(numSmall);
+    name += L" small items";
   }
-  if (isDir && w > S(14) && h > S(14) && depth < 12)
+  else
+    name = g_Tree->GetName(tile.Node);
+  const COLORREF white = RGB(255, 255, 255);
+  if (w > S(110) && h > S(84))
   {
-    RECT in = { r.left + S(2), r.top + (text ? S(18) : S(2)), r.right - S(2) - 1, r.bottom - S(2) - 1 };
-    Map_Layout(dc, node, in, depth + 1);
+    // icon, name and size are in the center
+    const int y = r.top + (h - S(78)) / 2;
+    Glyph(dc, MakeRect(r.left, y, w, S(30)), group ? (wchar_t)0xE8A9 : k_Kinds[kind].Glyph, white);
+    Text(dc, g_FontBold, white, MakeRect(r.left + S(8), y + S(32), w - S(16), S(22)), name, DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
+    Text(dc, g_Font, white, MakeRect(r.left + S(8), y + S(54), w - S(16), S(22)), FormatSize(tile.Size), DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
   }
+  else if (w > S(54) && h > S(38))
+  {
+    const int y = r.top + (h - S(36)) / 2;
+    Text(dc, g_FontSmall, white, MakeRect(r.left + S(5), y, w - S(10), S(18)), name, DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
+    Text(dc, g_FontSmall, white, MakeRect(r.left + S(5), y + S(18), w - S(10), S(18)), FormatSize(tile.Size), DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
+  }
+  else if (w > S(54) && h > S(18))
+    Text(dc, g_FontSmall, white, MakeRect(r.left + S(5), r.top, w - S(10), h), name, DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
 }
 
-// squarified treemap
-static void Map_Layout(HDC dc, UInt32 parent, RECT r, unsigned depth)
+/* squarified treemap. It shows only one level, and small items are one tile.
+   So all tiles are large enough for the text. */
+static void Map_Layout(HDC dc, RECT r)
 {
-  CRecordVector<UInt32> v;
-  GetChildren(parent, v);
-  double rest = (double)g_Tree->Nodes[parent].Size;
+  CRecordVector<CTile> v;
+  UInt64 total = 0, smallSum = 0;
+  unsigned numSmall = 0;
+  FOR_VECTOR (i, g_Items)
+    total += g_Tree->Nodes[g_Items[i]].Size;
+  const UInt64 minSize = total / 100;
+  FOR_VECTOR (i, g_Items)
+  {
+    CTile tile;
+    tile.Node = g_Items[i];
+    tile.Size = g_Tree->Nodes[tile.Node].Size;
+    if (tile.Size == 0)
+      continue;
+    if (i >= 24 || tile.Size < minSize)
+    {
+      if (g_BiggestMode) // only the biggest files are in the map
+      {
+        total -= tile.Size;
+        continue;
+      }
+      smallSum += tile.Size;
+      numSmall++;
+    }
+    else
+      v.Add(tile);
+  }
+  if (smallSum != 0)
+  {
+    CTile group;
+    group.Node = k_None;
+    group.Size = smallSum;
+    if (smallSum < total / 60)
+    {
+      group.Size = total / 60; // it must be visible. The text shows the exact size in the list
+      total += group.Size - smallSum;
+    }
+    unsigned pos = v.Size();
+    while (pos > 0 && v[pos - 1].Size < group.Size)
+      pos--;
+    v.Insert(pos, group);
+  }
+  double rest = (double)total;
   unsigned i = 0;
   while (i < v.Size())
   {
@@ -395,13 +501,10 @@ static void Map_Layout(HDC dc, UInt32 parent, RECT r, unsigned depth)
     unsigned num = 0;
     while (i + num < v.Size())
     {
-      const double a = (double)g_Tree->Nodes[v[i + num]].Size * scale;
-      if (a <= 0)
-        break;
+      const double a = (double)v[i + num].Size * scale;
       const double sum2 = sum + a;
-      const double first = (double)g_Tree->Nodes[v[i]].Size * scale;
       const double k = side * side / (sum2 * sum2);
-      const double r1 = first * k, r2 = 1 / (a * k);
+      const double r1 = (double)v[i].Size * scale * k, r2 = 1 / (a * k);
       const double worst = r1 > r2 ? r1 : r2;
       if (worst > best)
         break;
@@ -409,32 +512,32 @@ static void Map_Layout(HDC dc, UInt32 parent, RECT r, unsigned depth)
       sum = sum2;
       num++;
     }
-    if (num == 0)
-      return;
     int thick = (int)(sum / side + 0.5);
-    const bool isLast = (i + num == v.Size());
     const int thickMax = (w < h) ? (int)h : (int)w;
-    if (isLast || thick > thickMax)
+    if (i + num == v.Size() || thick > thickMax)
       thick = thickMax;
     double pos = 0;
     for (unsigned k = 0; k < num; k++)
     {
-      const double a = (double)g_Tree->Nodes[v[i + k]].Size * scale;
+      const CTile &tile = v[i + k];
+      const double a = (double)tile.Size * scale;
       const int p1 = (int)(pos / sum * side + 0.5), p2 = (int)((pos + a) / sum * side + 0.5);
       pos += a;
-      RECT t;
+      rest -= (double)tile.Size;
+      RECT q;
       if (w < h)
       {
-        t.left = r.left + p1; t.right = r.left + p2; t.top = r.top; t.bottom = r.top + thick;
+        q.left = r.left + p1; q.right = r.left + p2; q.top = r.top; q.bottom = r.top + thick;
       }
       else
       {
-        t.top = r.top + p1; t.bottom = r.top + p2; t.left = r.left; t.right = r.left + thick;
+        q.top = r.top + p1; q.bottom = r.top + p2; q.left = r.left; q.right = r.left + thick;
       }
-      Map_Tile(dc, v[i + k], t, depth);
+      CTile show = tile;
+      if (tile.Node == k_None)
+        show.Size = smallSum;
+      Map_Tile(dc, show, q, numSmall);
     }
-    for (unsigned k = 0; k < num; k++)
-      rest -= (double)g_Tree->Nodes[v[i + k]].Size;
     if (w < h) r.top += thick; else r.left += thick;
     i += num;
   }
@@ -443,13 +546,39 @@ static void Map_Layout(HDC dc, UInt32 parent, RECT r, unsigned depth)
 
 // ---------- commands ----------
 
+static void GetBiggest(UInt32 root, CRecordVector<UInt32> &v)
+{
+  v.Clear();
+  CRecordVector<UInt32> stack;
+  stack.Add(root);
+  while (!stack.IsEmpty())
+  {
+    const UInt32 dir = stack.Back();
+    stack.DeleteBack();
+    for (UInt32 i = g_Tree->Nodes[dir].First; i != k_None; i = g_Tree->Nodes[i].Next)
+    {
+      const UInt32 kind = g_Tree->Nodes[i].Kind;
+      if (kind == k_Kind_Dir)
+        stack.Add(i);
+      else if (kind == k_Kind_File)
+        v.Add(i);
+    }
+  }
+  v.Sort(CompareNodes, g_Tree);
+  if (v.Size() > k_NumBiggest)
+    v.DeleteFrom(k_NumBiggest);
+}
+
 static void Tree_Open(UInt32 node)
 {
   if (!g_Tree || node == k_None || g_Tree->Nodes[node].Kind != k_Kind_Dir)
     return;
   const UInt32 prev = g_Cur;
   g_Cur = node;
-  GetChildren(node, g_Items);
+  if (g_BiggestMode)
+    GetBiggest(node, g_Items);
+  else
+    GetChildren(node, g_Items);
   g_Sel = (g_Tree->Nodes[prev].Parent == node && prev != node) ? prev : k_None;
   g_HotNode = k_None;
   g_TreeScroll.Pos = 0;
@@ -473,10 +602,21 @@ static void Tree_Delete(UInt32 node)
     return;
   CScan * const tree = g_Tree;
   const UString path = tree->GetPath(node);
+  {
+    wchar_t win[MAX_PATH + 2];
+    const UINT len = GetWindowsDirectoryW(win, MAX_PATH);
+    if (len != 0 && len < MAX_PATH && UString(path + L'\\').IsPrefixedBy_NoCase(UString(win) + L'\\'))
+    {
+      Msg(g_TreeWnd, L"Windows needs this to work, so it can not be deleted here.", MB_ICONINFORMATION);
+      return;
+    }
+  }
   UString m (L"Move to the Recycle Bin?\n\n");
   m += path;
   m += L"\n";
   m += FormatSize(tree->Nodes[node].Size);
+  if (path.Find(L":\\Program") == 1)
+    m += L"\n\nA program may need this. It's better to uninstall the program in Windows Settings > Apps.";
   m += L"\n\nThe space is free after you empty the Recycle Bin.";
   if (Msg(g_TreeWnd, m, MB_ICONQUESTION | MB_YESNO) != IDYES || g_Tree != tree)
     return;
@@ -575,6 +715,54 @@ static void Tree_GetRects(const RECT &rc, RECT &list, RECT &map)
   map.left = x + S(6); map.top = top; map.right = rc.right - S(8); map.bottom = bottom;
 }
 
+static int PaintTab(HDC dc, int x, int y, const wchar_t *text, int kind, bool sel)
+{
+  const int w = TextWidth(dc, g_Font, text) + S(28);
+  const RECT r = MakeRect(x, y, w, S(32));
+  const bool hot = (g_TreeHot == kind);
+  if (sel || hot)
+    RoundR(dc, r, S(8), sel ? k_Clr_Active : k_Clr_Hover, sel ? k_Clr_Accent : k_Clr_Hover);
+  Text(dc, g_Font, sel ? k_Clr_Text : k_Clr_TextDim, r, text, DT_CENTER | DT_VCENTER);
+  Hit_Add(g_Hits, r, kind);
+  return x + w + S(6);
+}
+
+static UString GetNumFilesText(UInt32 num)
+{
+  UString s;
+  AddNumber(s, num);
+  s += (num == 1) ? L" file" : L" files";
+  return s;
+}
+
+static void PaintRow(HDC dc, UInt32 node, const RECT &r, UInt64 maxSize, UInt64 total)
+{
+  const CNode &n = g_Tree->Nodes[node];
+  const bool sel = (node == g_Sel), hot = (node == g_HotNode);
+  if (sel || hot)
+    RoundR(dc, r, S(8), sel ? k_Clr_Active : k_Clr_Hover, sel ? k_Clr_Accent : k_Clr_Hover);
+  const unsigned kind = GetKind(node);
+  const COLORREF color = k_Kinds[kind].Color;
+  const RECT ri = MakeRect(r.left + S(8), r.top + S(7), S(30), S(30));
+  RoundR(dc, ri, S(8), color, color);
+  Glyph(dc, ri, n.Kind == k_Kind_Small ? (wchar_t)0xE8A9 : k_Kinds[kind].Glyph, RGB(255, 255, 255), g_FontIconSmall);
+  const int x = ri.right + S(10), wSize = S(76);
+  const int w = r.right - S(10) - x;
+  Text(dc, g_Font, k_Clr_Text, MakeRect(x, r.top + S(4), w - wSize - S(6), S(20)), g_Tree->GetName(node), DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+  Text(dc, g_FontBold, k_Clr_Text, MakeRect(x + w - wSize, r.top + S(4), wSize, S(20)), FormatSize(n.Size), DT_RIGHT | DT_VCENTER);
+  const int wBar = w - wSize - S(6);
+  const RECT bar = MakeRect(x, r.top + S(30), wBar, S(5));
+  FillR(dc, bar, k_Clr_Active);
+  if (maxSize != 0 && wBar > 0)
+  {
+    int v = (int)((double)wBar * (double)n.Size / (double)maxSize);
+    if (v < S(2) && n.Size != 0)
+      v = S(2);
+    FillR(dc, MakeRect(x, bar.top, v, S(5)), k_Clr_Accent);
+  }
+  Text(dc, g_FontSmall, k_Clr_TextDim, MakeRect(x + w - wSize, r.top + S(23), wSize, S(18)), GetPercents(n.Size, total), DT_RIGHT | DT_VCENTER);
+}
+
 static void Tree_Paint(HWND hwnd)
 {
   CPaintBuf p(hwnd);
@@ -584,13 +772,12 @@ static void Tree_Paint(HWND hwnd)
   RECT list, map;
   Tree_GetRects(p.rc, list, map);
 
-  int x = S(12);
   const int y = S(12);
-  x = DrawButton(dc, g_Hits, x, y, L"Up", 0xE74A, k_Hit_Up, 0, g_TreeHot == k_Hit_Up, g_Tree && g_Cur != 0) + S(8);
-  x = DrawButton(dc, g_Hits, x, y, L"Drive or folder", 0xEDA2, k_Hit_Drives, 0, g_TreeHot == k_Hit_Drives) + S(8);
-  x = DrawButton(dc, g_Hits, x, y, L"Rescan", 0xE72C, k_Hit_Rescan, 0, g_TreeHot == k_Hit_Rescan, g_Tree != NULL) + S(8);
-  x = DrawButton(dc, g_Hits, x, y, L"Show in browser", 0xE838, k_Hit_Show, 0, g_TreeHot == k_Hit_Show, g_Tree != NULL) + S(16);
-  UString status;
+  const int xr = p.rc.right - S(222);
+  {
+    const int x2 = DrawButton(dc, g_Hits, xr, y, L"Choose drive", 0xEDA2, k_Hit_Drives, 0, g_TreeHot == k_Hit_Drives) + S(8);
+    DrawButton(dc, g_Hits, x2, y, L"Rescan", 0xE72C, k_Hit_Rescan, 0, g_TreeHot == k_Hit_Rescan, g_Tree != NULL);
+  }
   if (!g_Tree)
   {
     if (g_Scan)
@@ -599,21 +786,69 @@ static void Tree_Paint(HWND hwnd)
       const UInt64 size = g_Scan->Size, num = g_Scan->NumFiles;
       LeaveCriticalSection(&g_Scan->CS);
       const int cy = p.rc.bottom / 2;
-      UString s (L"Scanning ");
+      UString s (L"Looking at ");
       s += g_Scan->Root;
-      Text(dc, g_FontBold, k_Clr_Text, MakeRect(0, cy - S(30), p.rc.right, S(28)), s, DT_CENTER | DT_VCENTER | DT_PATH_ELLIPSIS);
-      s = FormatSize(size);
+      Text(dc, g_FontTitle, k_Clr_Text, MakeRect(S(20), cy - S(40), p.rc.right - S(40), S(36)), s, DT_CENTER | DT_VCENTER | DT_PATH_ELLIPSIS);
+      s = L"Found ";
+      s += FormatSize(size);
       s += L" in ";
-      s.Add_UInt64(num);
-      s += L" files";
+      AddNumber(s, num);
+      s += L" files so far";
       Text(dc, g_Font, k_Clr_TextDim, MakeRect(0, cy, p.rc.right, S(28)), s, DT_CENTER | DT_VCENTER);
     }
     return;
   }
 
+  // ---------- title ----------
   const CNode &cur = g_Tree->Nodes[g_Cur];
-  Text(dc, g_FontBold, k_Clr_Text, MakeRect(x, y, p.rc.right - x - S(12), S(32)), g_Tree->GetPath(g_Cur), DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+  int x = S(12);
+  if (g_Cur != 0)
+    x = DrawButton(dc, g_Hits, x, y, L"Back", 0xE72B, k_Hit_Up, 0, g_TreeHot == k_Hit_Up) + S(12);
+  {
+    UString s = (g_Cur == 0) ? GetLeafName(g_Tree->Root) : UString(g_Tree->GetName(g_Cur));
+    s += L" uses ";
+    s += FormatSize(cur.Size);
+    Text(dc, g_FontTitle, k_Clr_Text, MakeRect(x, S(6), xr - x - S(12), S(28)), s, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+    s = GetNumFilesText(cur.NumFiles);
+    s += L" in ";
+    s += g_Tree->GetPath(g_Cur);
+    if (g_Tree->NumErrors != 0)
+    {
+      s += L"  \x00B7  ";
+      AddNumber(s, g_Tree->NumErrors);
+      s += L" folders could not be read";
+    }
+    Text(dc, g_FontSmall, k_Clr_TextDim, MakeRect(x, S(34), xr - x - S(12), S(18)), s, DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+  }
 
+  // ---------- tabs and legend ----------
+  const int y2 = S(66);
+  x = PaintTab(dc, S(12), y2, L"Folders and files", k_Hit_Folders, !g_BiggestMode);
+  x = PaintTab(dc, x, y2, L"Biggest files", k_Hit_Biggest, g_BiggestMode);
+  {
+    bool used[k_NumKinds];
+    for (unsigned i = 0; i < k_NumKinds; i++)
+      used[i] = false;
+    FOR_VECTOR (i, g_Items)
+      if (g_Tree->Nodes[g_Items[i]].Kind != k_Kind_Small)
+        used[GetKind(g_Items[i])] = true;
+    int lx = map.left > x + S(10) ? map.left : x + S(10);
+    for (unsigned i = 0; i < k_NumKinds; i++)
+    {
+      if (!used[i])
+        continue;
+      const int w = TextWidth(dc, g_FontSmall, k_Kinds[i].Legend);
+      if (lx + w + S(18) > p.rc.right - S(8))
+        break;
+      const RECT rd = MakeRect(lx, y2 + S(11), S(11), S(11));
+      RoundR(dc, rd, S(4), k_Kinds[i].Color, k_Kinds[i].Color);
+      p.AddSolid(rd, S(4));
+      Text(dc, g_FontSmall, k_Clr_Text, MakeRect(lx + S(16), y2, w + S(2), S(32)), k_Kinds[i].Legend, DT_LEFT | DT_VCENTER);
+      lx += w + S(32);
+    }
+  }
+
+  // ---------- list ----------
   FillR(dc, list, k_Clr_Content);
   const int step = S(k_Row_H);
   g_TreeScroll.Set(list, (int)g_Items.Size() * step + S(8));
@@ -626,35 +861,23 @@ static void Tree_Paint(HWND hwnd)
       const RECT r = MakeRect(list.left + S(6), list.top + S(4) + (int)i * step - g_TreeScroll.Pos, list.right - list.left - S(20), step - S(2));
       if (r.top >= list.bottom)
         break;
-      const UInt32 node = g_Items[i];
-      const CNode &n = g_Tree->Nodes[node];
-      const bool sel = (node == g_Sel), hot = (node == g_HotNode);
-      if (sel || hot)
-        RoundR(dc, r, S(6), sel ? k_Clr_Active : k_Clr_Hover, sel ? k_Clr_Accent : k_Clr_Hover);
-      if (maxSize != 0)
-      {
-        const int w = (int)((double)(r.right - r.left - S(12)) * (double)n.Size / (double)maxSize);
-        if (w > 0)
-          FillR(dc, MakeRect(r.left + S(6), r.bottom - S(4), w, S(2)), n.Kind == k_Kind_Dir ? k_Clr_Accent : k_Clr_Disabled);
-      }
-      Glyph(dc, MakeRect(r.left + S(4), r.top, S(24), r.bottom - r.top), n.Kind == k_Kind_Dir ? (wchar_t)0xE8B7 : n.Kind == k_Kind_File ? (wchar_t)0xE7C3 : (wchar_t)0xE8A9,
-          n.Kind == k_Kind_Dir ? k_Clr_Accent : k_Clr_TextDim, g_FontIconSmall);
-      const int wSize = S(74), wPerc = S(48);
-      Text(dc, g_Font, k_Clr_Text, MakeRect(r.left + S(32), r.top, r.right - r.left - S(40) - wSize - wPerc, r.bottom - r.top), g_Tree->GetName(node), DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
-      wchar_t s[32];
-      swprintf_s(s, L"%.1f%%", cur.Size ? 100.0 * (double)n.Size / (double)cur.Size : 0.0);
-      Text(dc, g_FontSmall, k_Clr_TextDim, MakeRect(r.right - wSize - wPerc - S(6), r.top, wPerc, r.bottom - r.top), s, DT_RIGHT | DT_VCENTER);
-      Text(dc, g_Font, k_Clr_Text, MakeRect(r.right - wSize - S(4), r.top, wSize, r.bottom - r.top), FormatSize(n.Size), DT_RIGHT | DT_VCENTER);
+      PaintRow(dc, g_Items[i], r, maxSize, cur.Size);
       RECT rh;
       if (IntersectRect(&rh, &r, &list))
-        Hit_Add(g_Hits, rh, k_Hit_Item, (int)node);
+        Hit_Add(g_Hits, rh, k_Hit_Item, (int)g_Items[i]);
     }
     g_TreeScroll.Draw(dc);
     RestoreDC(dc, saved);
   }
 
+  // ---------- map ----------
   const int mw = map.right - map.left, mh = map.bottom - map.top;
-  if (mw > 0 && mh > 0)
+  if (g_Items.IsEmpty() || cur.Size == 0)
+  {
+    g_Tiles.Clear();
+    Text(dc, g_Font, k_Clr_TextDim, map, g_BiggestMode ? L"There are no files of 1 MB or larger here" : L"This folder is empty", DT_CENTER | DT_VCENTER);
+  }
+  else if (mw > 0 && mh > 0)
   {
     const HDC mdc = CreateCompatibleDC(dc);
     if (!g_MapBmp || g_MapW != mw || g_MapH != mh || g_MapNode != g_Cur)
@@ -668,14 +891,14 @@ static void Tree_Paint(HWND hwnd)
       const RECT r = { 0, 0, mw, mh };
       FillR(mdc, r, k_Clr_Content);
       g_Tiles.Clear();
-      Map_Layout(mdc, g_Cur, r, 0);
+      Map_Layout(mdc, r);
       SelectObject(mdc, old);
     }
     const HGDIOBJ old = SelectObject(mdc, g_MapBmp);
     BitBlt(dc, map.left, map.top, mw, mh, mdc, 0, 0, SRCCOPY);
-    p.AddSolid(map);
     SelectObject(mdc, old);
     DeleteDC(mdc);
+    p.AddSolid(map);
     FOR_VECTOR (i, g_Tiles)
     {
       const UInt32 node = (UInt32)g_Tiles[i].Index;
@@ -683,27 +906,52 @@ static void Tree_Paint(HWND hwnd)
         continue;
       RECT r = g_Tiles[i].r;
       OffsetRect(&r, map.left, map.top);
-      const HBRUSH br = CreateSolidBrush(node == g_HotNode ? RGB(255, 255, 255) : k_Clr_Accent);
-      FrameRect(dc, &r, br);
-      InflateRect(&r, -1, -1);
-      FrameRect(dc, &r, br);
+      const HBRUSH br = CreateSolidBrush(node == g_Sel ? k_Clr_Accent : RGB(255, 255, 255));
+      for (int k = 0; k < S(2); k++)
+      {
+        FrameRect(dc, &r, br);
+        InflateRect(&r, -1, -1);
+      }
       DeleteObject(br);
     }
   }
-  const UInt32 node = g_HotNode != k_None ? g_HotNode : g_Sel != k_None ? g_Sel : g_Cur;
-  const CNode &n = g_Tree->Nodes[node];
-  status = FormatSize(n.Size);
-  status += L"  \x00B7  ";
-  status.Add_UInt32(n.NumFiles);
-  status += n.NumFiles == 1 ? L" file  \x00B7  " : L" files  \x00B7  ";
-  status += g_Tree->GetPath(node);
-  if (node == g_Cur && g_Tree->NumErrors != 0)
+
+  // ---------- selected item ----------
+  const int yb = list.bottom;
+  if (g_Sel == k_None)
   {
-    status += L"  \x00B7  ";
-    status.Add_UInt64(g_Tree->NumErrors);
-    status += L" folders could not be read";
+    Text(dc, g_Font, k_Clr_TextDim, MakeRect(S(16), yb, p.rc.right - S(32), S(k_Bottom_H)),
+        g_BiggestMode ? L"Click a file to show or delete it." : L"Click an item to show or delete it. Double-click a folder to look inside.",
+        DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+    return;
   }
-  Text(dc, g_FontSmall, k_Clr_Text, MakeRect(S(14), list.bottom, p.rc.right - S(28), S(k_Bottom_H)), status, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+  const CNode &n = g_Tree->Nodes[g_Sel];
+  const int by = yb + S(14);
+  int bx = p.rc.right - S(n.Kind == k_Kind_Dir ? 414 : n.Kind == k_Kind_File ? 290 : 186);
+  const int textRight = bx - S(16);
+  if (n.Kind == k_Kind_Dir)
+    bx = DrawButton(dc, g_Hits, bx, by, L"Look inside", 0xEC50, k_Hit_Open, 0, g_TreeHot == k_Hit_Open, true, true) + S(8);
+  bx = DrawButton(dc, g_Hits, bx, by, L"Show in browser", 0xE838, k_Hit_Show, 0, g_TreeHot == k_Hit_Show) + S(8);
+  if (n.Kind != k_Kind_Small)
+    DrawButton(dc, g_Hits, bx, by, L"Delete", 0xE74D, k_Hit_Delete, 0, g_TreeHot == k_Hit_Delete);
+  UString s (g_Tree->GetName(g_Sel));
+  s += L"  \x00B7  ";
+  s += FormatSize(n.Size);
+  Text(dc, g_FontBold, k_Clr_Text, MakeRect(S(16), yb + S(10), textRight - S(16), S(22)), s, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+  if (n.Kind == k_Kind_Small)
+    s = L"Files smaller than 1 MB in this folder";
+  else
+  {
+    s = k_Kinds[GetKind(g_Sel)].Name;
+    if (n.Kind == k_Kind_Dir)
+    {
+      s += L" with ";
+      s += GetNumFilesText(n.NumFiles);
+    }
+    s += L"  \x00B7  ";
+    s += g_Tree->GetPath(g_Sel);
+  }
+  Text(dc, g_FontSmall, k_Clr_TextDim, MakeRect(S(16), yb + S(31), textRight - S(16), S(18)), s, DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
 }
 
 static UInt32 NodeAt(POINT pt)
@@ -847,17 +1095,23 @@ static LRESULT CALLBACK Tree_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPA
       if (kind == k_Hit_Up && g_Tree) Tree_Open(g_Tree->Nodes[g_Cur].Parent);
       else if (kind == k_Hit_Drives) Drives_Menu();
       else if (kind == k_Hit_Rescan && g_Tree) { const UString path = g_Tree->Root; Scan_Begin(path); }
-      else if (kind == k_Hit_Show && g_Tree) Tree_ShowInBrowser(g_Cur);
+      else if ((kind == k_Hit_Folders || kind == k_Hit_Biggest) && g_Tree)
+      {
+        g_BiggestMode = (kind == k_Hit_Biggest);
+        Tree_Open(g_Cur);
+      }
+      else if (g_Tree && g_Sel != k_None)
+      {
+        if (kind == k_Hit_Open) Tree_Open(g_Sel);
+        else if (kind == k_Hit_Show) Tree_ShowInBrowser(g_Sel);
+        else if (kind == k_Hit_Delete) Tree_Delete(g_Sel);
+      }
       return 0;
     case WM_LBUTTONDBLCLK:
     {
-      UInt32 node = NodeAt(pt);
+      const UInt32 node = NodeAt(pt);
       if (node == k_None)
         return 0;
-      FindHit(g_Hits, pt, kind, index);
-      if (kind != k_Hit_Item) // one level down in the map
-        while (node != 0 && g_Tree->Nodes[node].Parent != g_Cur)
-          node = g_Tree->Nodes[node].Parent;
       if (g_Tree->Nodes[node].Kind == k_Kind_Dir)
         Tree_Open(node);
       else

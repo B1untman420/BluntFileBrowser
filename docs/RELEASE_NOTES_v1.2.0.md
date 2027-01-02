@@ -3,7 +3,7 @@
 ## New
 
 - **Download manager** (Ctrl+J): files, magnet links and torrents. Pause and continue, categories, speed limit, slow mode, and an antivirus scan of finished files.
-- **BluntTree**: see what takes up space on a drive, with a folder list next to a map of tiles.
+- **BluntTree**: see what takes up space on a drive. Large tiles are colored by file type, and **Biggest files** takes you straight to the largest ones.
 - **Settings window** with search: app icon, accent color, text size, tabs, sidebar, right-click commands, Replace File Explorer, Start with Windows and more.
 - **Color tags** for files and folders. Click a tag in the sidebar to list its files.
 - **Sidebar**: cloud folders, Linux (WSL), network and eject buttons. Sections can be closed, and the sidebar can be resized.

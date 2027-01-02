@@ -59,9 +59,9 @@ Downloads run while BluntFileBrowser is open. While a torrent downloads, parts o
 
 ### BluntTree
 
-See what takes up space on a drive or in a folder. Open a folder by double-clicking it, and right-click to open items or move them to the Recycle Bin.
+See what takes up space on a drive or in a folder. Each tile is a folder or file, and its color tells you what it is. Double-click a folder to look inside, or open **Biggest files** to go straight to the largest ones. Click an item to show it or move it to the Recycle Bin.
 
-![A folder list next to a map of tiles](docs/images/tree.png)
+![BluntTree: a list with sizes next to a map of large tiles](docs/images/tree.png)
 
 ### Settings
 
