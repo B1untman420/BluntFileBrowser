@@ -21,6 +21,7 @@ BEGIN
   "F",       1015,  VIRTKEY, CONTROL, NOINVERT
   "T",       1016,  VIRTKEY, CONTROL, SHIFT, NOINVERT
   "H",       1017,  VIRTKEY, CONTROL, NOINVERT
+  "J",       1022,  VIRTKEY, CONTROL, NOINVERT
 //  VK_F7,   IDM_CREATE_FOLDER,    VIRTKEY, NOINVERT
 END
 
@@ -174,6 +175,14 @@ END
 
 
 IDI_ICON  ICON  "../../UI/FileManager/Blunt.ico"
+// the icons that the user can select: 201 + index
+201  ICON  "../../UI/FileManager/BluntIcon1.ico"
+202  ICON  "../../UI/FileManager/BluntIcon2.ico"
+203  ICON  "../../UI/FileManager/BluntIcon3.ico"
+204  ICON  "../../UI/FileManager/BluntIcon4.ico"
+205  ICON  "../../UI/FileManager/BluntIcon5.ico"
+206  ICON  "../../UI/FileManager/BluntIcon6.ico"
+207  ICON  "../../UI/FileManager/BluntIcon7.ico"
 
 #ifndef UNDER_CE
 1  24  MOVEABLE PURE   "../../UI/FileManager/BluntFileBrowser.exe.manifest"

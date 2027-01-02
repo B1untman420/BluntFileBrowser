@@ -499,6 +499,52 @@ extern DWORD g_Num_SetItemText;
 extern UInt32 g_NumMessages;
 */
 
+void CPanel::Blunt_FindNewest(UInt32 numItems)
+{
+  _bluntOrder.Newest = -1;
+  if (!NBlunt::IsDownloadsMarked(_currentFolderPrefix) || !IsFSFolder())
+    return;
+  // "name.aria2" exists while the file "name" is downloaded
+  UStringVector unfinished;
+  for (UInt32 i = 0; i < numItems; i++)
+  {
+    const UString name = GetItemName(i);
+    if (name.Len() > 6 && StringsAreEqualNoCase_Ascii(name.Ptr(name.Len() - 6), ".aria2"))
+      unfinished.Add(name.Left(name.Len() - 6));
+  }
+  FILETIME best;
+  best.dwLowDateTime = best.dwHighDateTime = 0;
+  for (UInt32 i = 0; i < numItems; i++)
+  {
+    if (_isDirVector[i])
+      continue;
+    // these files are not ready still
+    const UString name = GetItemName(i);
+    const int dot = name.ReverseFind_Dot();
+    if (dot >= 0)
+    {
+      const UString ext = name.Ptr((unsigned)dot + 1);
+      if (ext.IsEqualTo_Ascii_NoCase("crdownload") || ext.IsEqualTo_Ascii_NoCase("part")
+          || ext.IsEqualTo_Ascii_NoCase("tmp") || ext.IsEqualTo_Ascii_NoCase("aria2") || ext.IsEqualTo_Ascii_NoCase("ini"))
+        continue;
+    }
+    bool isReady = true;
+    FOR_VECTOR (k, unfinished)
+      if (unfinished[k].IsEqualTo_NoCase(name))
+        isReady = false;
+    if (!isReady)
+      continue;
+    NCOM::CPropVariant prop;
+    if (_folder->GetProperty(i, kpidCTime, &prop) != S_OK || prop.vt != VT_FILETIME)
+      continue;
+    if (CompareFileTime(&prop.filetime, &best) > 0)
+    {
+      best = prop.filetime;
+      _bluntOrder.Newest = (int)i;
+    }
+  }
+}
+
 HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
 {
   m_DropHighlighted_SelectionIndex = -1;
@@ -579,7 +625,21 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
   RINOK(_folder->LoadItems())
   // DWORD tickCount2 = GetTickCount();
   // OutputDebugString(TEXT("Start Dir\n"));
-  RINOK(InitColumns())
+  {
+    // BluntFileBrowser: the order of Downloads folder is not used for other folders
+    const bool wasNewestFirst = _bluntOrder.NewestFirst;
+    const PROPID sortID = _sortID;
+    const bool ascending = _ascending;
+    RINOK(InitColumns())
+    _bluntOrder.NewestFirst = IsFSFolder() && NBlunt::IsNewestFirstFolder(_currentFolderPrefix);
+    if (_bluntOrder.NewestFirst)
+    {
+      _bluntOrder.SavedSortID = _listViewInfo.IsLoaded ? _listViewInfo.SortID : _sortID;
+      _bluntOrder.SavedAscending = _listViewInfo.IsLoaded ? _listViewInfo.Ascending : _ascending;
+      _sortID = wasNewestFirst ? sortID : (PROPID)kpidCTime;
+      _ascending = wasNewestFirst ? ascending : false;
+    }
+  }
 
   UInt32 numItems;
   _folder->GetNumberOfItems(&numItems);
@@ -609,6 +669,8 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
     }
     RINOK(hres)
   }
+
+  Blunt_FindNewest(numItems);
 
   const bool showDots = _showDots && !IsRootFolder();
 
@@ -1404,7 +1466,7 @@ void CPanel::SaveListViewInfo()
   CListViewInfo viewInfo;
   
   // PROPID sortPropID = _columns[_sortIndex].ID;
-  const PROPID sortPropID = _sortID;
+  const PROPID sortPropID = _bluntOrder.NewestFirst ? _bluntOrder.SavedSortID : _sortID;
   
   // we save columns as "sorted by order" to registry
 
@@ -1436,7 +1498,7 @@ void CPanel::SaveListViewInfo()
   }
   
   viewInfo.SortID = sortPropID;
-  viewInfo.Ascending = _ascending;
+  viewInfo.Ascending = _bluntOrder.NewestFirst ? _bluntOrder.SavedAscending : _ascending;
   viewInfo.IsLoaded = true;
   if (!_listViewInfo.IsEqual(viewInfo))
   {

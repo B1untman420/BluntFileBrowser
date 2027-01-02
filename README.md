@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/icon.png" alt="BluntFileBrowser icon" width="96"></p>
 <h1 align="center">BluntFileBrowser</h1>
-<p align="center">A dark, see-through file browser for Windows with tabs, built-in archives and a virus scan of the files you move.</p>
+<p align="center">A dark glass file browser for Windows with tabs, archives, a download manager and a virus scan of the files you move.</p>
 <p align="center">
   <a href="https://github.com/B1untman420/BluntFileBrowser/releases/latest"><b>Download</b></a> ·
   <a href="#install">Install</a> ·
@@ -11,7 +11,7 @@
 
 ![The main window: tabs, sidebar, search box and file list](docs/images/main.png)
 
-BluntFileBrowser is built on the [7-Zip](https://www.7-zip.org) File Manager. It opens the archives 7-Zip opens, and adds its own look, tabs, search, scanning and the `.bzip` archive type.
+BluntFileBrowser is built on the [7-Zip](https://www.7-zip.org) File Manager. It opens the archives 7-Zip opens, and adds its own look, tabs, search, downloads, color tags, scanning and the `.bzip` archive type.
 
 ## Install
 
@@ -41,7 +41,33 @@ Run `Install.cmd` again to change your mind. `Uninstall.cmd`, or **Settings > Ap
 - **Your File Explorer pins and recent folders** appear in the sidebar, next to your drives and their free space.
 - **The right-click menu you know**, with the commands from Windows and your other programs, plus Compress, Extract, Scan and Open terminal here.
 - **Drag and drop** onto folders in the list, tabs, drives, the sidebar and the path bar.
-- **Dark everywhere**, including progress, password, replace-file and compress windows. The see-through effect can be turned off. On Windows 11 it has no blur.
+- **Dark glass**: see what is behind the window, blurred, in four strengths, or turn it off. On Windows 11 the window is see-through without blur.
+- **Color tags** for files and folders. Click a tag in the sidebar to list everything that has it.
+- **Cloud folders, Linux (WSL), network and eject buttons** in the sidebar. Close or hide the sections you don't need, and drag the edge to resize it.
+- **View** button: details, list, or small to extra large icons, the sort order, and the size of text and buttons.
+- **Newest download first**: the Downloads folder puts new files on top and highlights the newest one.
+
+![The Downloads folder with the newest file highlighted](docs/images/newest.png)
+
+### Download manager
+
+Press <kbd>Ctrl</kbd>+<kbd>J</kbd> to download files, magnet links and torrents. Pause and continue, also after a restart, set a speed limit, or turn on slow mode so that others can use the internet. Finished files are scanned by your antivirus. The engine is [aria2](https://aria2.github.io).
+
+![The download manager](docs/images/downloads.png)
+
+Downloads run while BluntFileBrowser is open. While a torrent downloads, parts of it are also sent to other people, and they can see your IP address. Sending stops when the download is finished. Download only what you are allowed to.
+
+### BluntTree
+
+See what takes up space on a drive or in a folder. Open a folder by double-clicking it, and right-click to open items or move them to the Recycle Bin.
+
+![A folder list next to a map of tiles](docs/images/tree.png)
+
+### Settings
+
+Choose the app icon, accent color, glass, text size, tabs, sidebar, right-click commands and more. The search box finds any setting.
+
+![The Appearance page of Settings](docs/images/settings.png)
 
 ### Search
 
@@ -85,6 +111,8 @@ Version 1.0.0 cannot update itself. If you have it, download the new version onc
 | Keys | Action |
 |---|---|
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Search |
+| <kbd>Ctrl</kbd>+<kbd>J</kbd> | Download manager |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>4</kbd> | Large icons, small icons, list, details |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Type a path |
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> / <kbd>Ctrl</kbd>+<kbd>W</kbd> | New tab / close tab |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> | Next tab |
@@ -101,7 +129,9 @@ Version 1.0.0 cannot update itself. If you have it, download the new version onc
 
 BluntFileBrowser has no accounts, ads or tracking, and it goes online by itself for one thing only: once a day it asks GitHub for the latest version number. GitHub sees your IP address, as with any visit to the site. Nothing else about you or your files is sent. You can turn this off with **... > Check for updates once a day**.
 
-Settings are kept in the registry under `HKCU\Software\BluntFileBrowser` and `HKCU\Software\7-Zip`. Recent operations are kept in `%LOCALAPPDATA%\BluntFileBrowser`. Your antivirus may send files to its maker, depending on its own settings.
+The download manager connects to the sites you give it. For magnet links and torrents it also connects to trackers and to other people who share the same files.
+
+Settings are kept in the registry under `HKCU\Software\BluntFileBrowser` and `HKCU\Software\7-Zip`. Recent operations, tags and the download list are kept in `%LOCALAPPDATA%\BluntFileBrowser`. Your antivirus may send files to its maker, depending on its own settings.
 
 ## Build it yourself
 
@@ -113,7 +143,7 @@ cd BluntFileBrowser
 build.cmd
 ```
 
-It builds all four parts and creates `BluntFileBrowser-Setup.zip`.
+It builds all four parts, downloads the official aria2 program and checks its SHA-256, and creates `BluntFileBrowser-Setup.zip`.
 
 | Part | Source | What it does |
 |---|---|---|
@@ -126,4 +156,6 @@ It builds all four parts and creates `BluntFileBrowser-Setup.zip`.
 
 BluntFileBrowser is a modified version of **7-Zip 26.07**, Copyright (C) Igor Pavlov. It is a separate project and is not made or endorsed by the 7-Zip author.
 
-Most of the code is under the **GNU LGPL 2.1 or later**. Some parts are under BSD licenses, and the RAR code has the **unRAR license restriction**: it may not be used to recreate the RAR compression algorithm. The changes in this project are under the GNU LGPL 2.1 or later. See [LICENSE.txt](LICENSE.txt), [copying.txt](DOC/copying.txt) and [unRarLicense.txt](DOC/unRarLicense.txt). The changed and added files are listed in [docs/CHANGED_FILES.md](docs/CHANGED_FILES.md).
+Most of the code is under the **GNU LGPL 2.1 or later**. Some parts are under BSD licenses, and the RAR code has the **unRAR license restriction**: it may not be used to recreate the RAR compression algorithm. The changes in this project are under the GNU LGPL 2.1 or later. See [LICENSE.txt](LICENSE.txt), [copying.txt](DOC/copying.txt) and [unRarLicense.txt](DOC/unRarLicense.txt). The download engine, `aria2c.exe` 1.37.0 by Tatsuhiro Tsujikawa, is a separate, unmodified program under the **GNU GPL 2 or later**. Its license is in `aria2-License.txt`, and its source code is attached to each release that includes it.
+
+The changed and added files are listed in [docs/CHANGED_FILES.md](docs/CHANGED_FILES.md).

@@ -15,9 +15,14 @@ LIBS = $(LIBS) delayimp.lib
 FM_OBJS = \
   $O\App.obj \
   $O\BluntDark.obj \
+  $O\BluntDownload.obj \
+  $O\BluntDownWnd.obj \
   $O\BluntExtract.obj \
   $O\BluntScan.obj \
+  $O\BluntSettings.obj \
   $O\BluntShell.obj \
+  $O\BluntTags.obj \
+  $O\BluntTree.obj \
   $O\BluntUI.obj \
   $O\BluntUpdate.obj \
   $O\BrowseDialog.obj \

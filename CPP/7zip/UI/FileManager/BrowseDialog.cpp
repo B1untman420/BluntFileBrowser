@@ -19,6 +19,7 @@
 #endif
 
 #include "BrowseDialog.h"
+#include "BluntTime.h"
 
 #define USE_MY_BROWSE_DIALOG
 
@@ -711,6 +712,7 @@ HRESULT CBrowseDialog::Reload(const UString &pathPrefix, const UString &selected
               kTimestampPrintLevel_DAY
             #endif
               );
+      NBlunt::Time_FixText(s);
       _list.SetSubItem(index, subItem++, s);
     }
     {

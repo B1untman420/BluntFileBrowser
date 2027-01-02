@@ -43,6 +43,7 @@
 #include "resource.h"
 #include "BrowseDialog2Res.h"
 #include "BrowseDialog2.h"
+#include "BluntTime.h"
 
 using namespace NWindows;
 using namespace NFile;
@@ -772,6 +773,7 @@ static void PrintProps_MTime(UString &s, const CFileInfo &fi)
   PrintPropsPrefix(s, IDS_PROP_MTIME);
   char t[64];
   ConvertUtcFileTimeToString(fi.MTime, t);
+  NBlunt::Time_FixText(t);
   s += t;
 }
 
@@ -1699,6 +1701,7 @@ HRESULT CBrowseDialog2::Reload(const UString &pathPrefix, const UStringVector &s
               kTimestampPrintLevel_DAY
             #endif
               );
+      NBlunt::Time_FixText(s);
       _list.SetSubItem(index, subItem++, s);
     }
     {

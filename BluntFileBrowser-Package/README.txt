@@ -28,6 +28,15 @@ about a second, a list shows what is done and what is left; untick to skip.
 Search: type in the box at the top right (Ctrl+F) to filter the folder, and press
 Enter to search all subfolders. Press F1 in the app for all shortcuts.
 
+Downloads: press Ctrl+J to download files, magnet links and torrents. Downloads run
+while the app is open, and unfinished ones can be continued later. While a torrent
+downloads, parts of it are also sent to other people, who can see your IP address.
+
+BluntTree (in the sidebar) shows what takes up space on a drive.
+
+Settings (bottom of the sidebar): app icon, colors, glass, text size, sidebar,
+right-click commands, "Replace File Explorer", "Start with Windows" and more.
+
 Updates: the app asks GitHub once a day if there is a new version, and it asks you
 before it installs one. To check now or to turn this off, open the "..." menu.
 
@@ -35,4 +44,5 @@ Recent operations: open the "..." menu > "Recent operations". The list is kept
 only on this PC, and "Clear list" empties it.
 
 BluntFileBrowser is based on 7-Zip (www.7-zip.org), which is licensed under the
-GNU LGPL. See app\License.txt.
+GNU LGPL. See app\License.txt. Downloads use aria2 (https://aria2.github.io), a separate
+program under the GNU GPL. See app\aria2-License.txt.

@@ -27,8 +27,14 @@
 #include "../Common/CompressCall.h"
 
 #include "App.h"
+#include "BrowseDialog.h"
+#include "ComboDialog.h"
+#include "BluntDownload.h"
+#include "BluntDraw.h"
 #include "BluntExtract.h"
 #include "BluntScan.h"
+#include "BluntTags.h"
+#include "BluntTime.h"
 #include "BluntUI.h"
 #include "BluntUpdate.h"
 #include "BluntVersion.h"
@@ -40,26 +46,10 @@ using namespace NWindows;
 
 extern HINSTANCE g_hInstance;
 UString RootFolder_GetName_Computer(int &iconIndex);
+UString RootFolder_GetName_Network(int &iconIndex);
 void OptionsDialog(HWND hwndOwner, HINSTANCE hInstance);
 
 namespace NBlunt {
-
-// ---------- colors ----------
-
-static const COLORREF k_Clr_TabBar   = RGB(24, 24, 24);
-static const COLORREF k_Clr_Window   = RGB(32, 32, 32);
-static const COLORREF k_Clr_Content  = RGB(25, 25, 25);
-static const COLORREF k_Clr_Card     = RGB(44, 44, 44);
-static const COLORREF k_Clr_Hover    = RGB(52, 52, 52);
-static const COLORREF k_Clr_Active   = RGB(62, 62, 62);
-static const COLORREF k_Clr_Border   = RGB(58, 58, 58);
-static const COLORREF k_Clr_Text     = RGB(240, 240, 240);
-static const COLORREF k_Clr_TextDim  = RGB(158, 158, 158);
-static const COLORREF k_Clr_Disabled = RGB(96, 96, 96);
-static const COLORREF k_Clr_Accent   = RGB(76, 194, 255);
-static const COLORREF k_Clr_Green    = RGB(108, 203, 95);
-static const COLORREF k_Clr_Red      = RGB(255, 110, 100);
-static const COLORREF k_Clr_Yellow   = RGB(252, 200, 60);
 
 // ---------- glyphs of "Segoe MDL2 Assets" font ----------
 
@@ -93,13 +83,23 @@ static const wchar_t k_Gl_ChevronDown = 0xE70D;
 static const wchar_t k_Gl_Folder = 0xE8B7;
 static const wchar_t k_Gl_Error = 0xEA39;
 static const wchar_t k_Gl_Search = 0xE721;
+static const wchar_t k_Gl_Network = 0xE968;
+static const wchar_t k_Gl_Tag = 0xE8EC;
+static const wchar_t k_Gl_Cloud = 0xE753;
+static const wchar_t k_Gl_Linux = 0xE756;
+static const wchar_t k_Gl_Download = 0xE896;
+static const wchar_t k_Gl_Tree = 0xE9F9;
+static const wchar_t k_Gl_View = 0xE8A9;
 
 // ---------- sizes for 96 DPI ----------
 
 static const int k_Cap_H = 32;     // title bar that is painted by us
 static const int k_TabBar_H = 38;
 static const int k_Nav_H = 44;
-static const int k_Side_W = 216;
+static const int k_Side_W_Default = 216;
+static const int k_Side_W_Min = 130;
+static const int k_Side_W_Max = 480;
+static int g_SideW = k_Side_W_Default; // the user can change it with mouse
 static const int k_Cmd_H = 42;
 static const int k_Status_H = 28;
 static const int k_Center_W = 348;
@@ -111,7 +111,7 @@ static const UINT k_Msg_SearchKey = WM_APP + 0x217; // wParam : virtual key
 static const UINT k_Msg_AddrCommit = WM_APP + 0x213;
 static const UINT k_Msg_Import = WM_APP + 0x214; // lParam : (CImportResult *)
 
-static HWND g_Main;
+HWND g_Main;
 static HWND g_AddrEdit;
 static HWND g_SearchEdit;
 static WNDPROC g_SearchEdit_OrigProc;
@@ -120,13 +120,13 @@ static bool g_ShellMode; // there is no main window. The program was called from
 static HWND g_Center;
 static WNDPROC g_AddrEdit_OrigProc;
 static bool g_AddrEdit_Visible;
-static int g_Dpi = 96;
-static HFONT g_Font, g_FontBold, g_FontSmall, g_FontIcon, g_FontIconSmall;
-static HBRUSH g_Brush_Content;
+static int g_Dpi = 96; // it includes the size that was selected by user
+HFONT g_Font, g_FontBold, g_FontSmall, g_FontIcon, g_FontIconSmall, g_FontTitle;
+HBRUSH g_Brush_Content;
 static HIMAGELIST g_SysImageList;
 static int g_Icon_Folder = -1;
 
-static inline int S(int v) { return MulDiv(v, g_Dpi, 96); }
+int S(int v) { return MulDiv(v, g_Dpi, 96); }
 
 
 // ---------- settings in registry ----------
@@ -139,6 +139,106 @@ static bool g_ShowHidden = true;
 static bool g_RestoreTabs = true;
 static bool g_AutoUpdate = true;
 static UStringVector g_Pins;
+
+static UString g_Collapsed; // keys of closed sections of sidebar
+
+// ---------- table of settings ----------
+
+COLORREF g_Clr_Accent = RGB(76, 194, 255);
+
+static bool * const k_BoolSettings[] = { &g_ScanEnabled, &g_Transparent, &g_ShowHidden, &g_RestoreTabs, &g_AutoUpdate };
+
+struct CSetInfo
+{
+  const wchar_t *Name;
+  int Def;
+};
+
+// the order is as in enum in BluntDraw.h
+static const CSetInfo k_SetInfo[k_Set_NumItems] =
+{
+  { L"ScanTransfers", 1 }, { L"Transparent", 1 }, { L"ShowHidden", 1 }, { L"RestoreTabs", 1 }, { L"AutoUpdate", 1 },
+  { L"Glass", 1 }, { L"Accent", 0 }, { L"AppIcon", 2 }, { L"NewTab", 0 }, { L"LastTab", 0 }, { L"MiddleClick", 1 },
+  { L"SideRecent", 1 }, { L"SideCloud", 1 }, { L"SideNetwork", 1 }, { L"SideTags", 1 }, { L"SideTools", 1 },
+  { L"DriveBars", 1 }, { L"TagDots", 1 }, { L"SizeUnits", 1 }, { L"IconSize", 0 }, { L"Zoom", 100 },
+  { L"NewestFirst", 1 }, { L"NewestMark", 1 },
+  { L"CtxCompress", 1 }, { L"CtxExtract", 1 }, { L"CtxCopyMove", 1 }, { L"CtxCopyPath", 1 }, { L"CtxScan", 1 },
+  { L"CtxTerminal", 1 }, { L"CtxTags", 1 },
+  { L"SearchHidden", 1 }, { L"SearchFolders", 1 }, { L"KeepHistory", 1 },
+  { L"Clock24", 0 }, { L"DlMax", 3 }, { L"DlConns", 8 }, { L"DlLimit", 0 }, { L"DlSlow", 0 }, { L"DlScan", 1 }
+};
+
+static int g_SetVals[k_Set_NumItems];
+
+static const COLORREF k_AccentColors[] =
+{
+  RGB(76, 194, 255), RGB(64, 224, 170), RGB(255, 110, 110), RGB(255, 166, 77), RGB(186, 130, 255), RGB(255, 120, 190), RGB(220, 220, 220)
+};
+
+static const wchar_t * const k_RegPath2 = L"Software\\" BLUNT_APP_NAME;
+
+int Set_Get(unsigned id)
+{
+  return id < Z7_ARRAY_SIZE(k_BoolSettings) ? (*k_BoolSettings[id] ? 1 : 0) : g_SetVals[id];
+}
+
+static void Set_ApplyAccent()
+{
+  const unsigned i = (unsigned)g_SetVals[k_Set_Accent];
+  g_Clr_Accent = k_AccentColors[i < Z7_ARRAY_SIZE(k_AccentColors) ? i : 0];
+}
+
+void Set_Put(unsigned id, int val)
+{
+  if (id < Z7_ARRAY_SIZE(k_BoolSettings))
+    *k_BoolSettings[id] = (val != 0);
+  else
+    g_SetVals[id] = val;
+  HKEY key;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, k_RegPath2, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL) != ERROR_SUCCESS)
+    return;
+  const DWORD v = (DWORD)val;
+  RegSetValueExW(key, k_SetInfo[id].Name, 0, REG_DWORD, (const BYTE *)&v, sizeof(v));
+  RegCloseKey(key);
+}
+
+static void Set_LoadAll()
+{
+  for (unsigned i = 0; i < k_Set_NumItems; i++)
+  {
+    DWORD v = 0, size = sizeof(v);
+    const bool ok = RegGetValueW(HKEY_CURRENT_USER, k_RegPath2, k_SetInfo[i].Name, RRF_RT_REG_DWORD, NULL, &v, &size) == ERROR_SUCCESS;
+    g_SetVals[i] = ok ? (int)v : k_SetInfo[i].Def;
+  }
+  if (g_SetVals[k_Set_Zoom] < 80 || g_SetVals[k_Set_Zoom] > 200)
+    g_SetVals[k_Set_Zoom] = 100;
+  Set_ApplyAccent();
+}
+
+UString Set_GetStr(const wchar_t *name)
+{
+  UString s;
+  DWORD size = 0;
+  if (RegGetValueW(HKEY_CURRENT_USER, k_RegPath2, name, RRF_RT_REG_SZ, NULL, NULL, &size) == ERROR_SUCCESS
+      && size != 0 && size < (1 << 16))
+  {
+    wchar_t *buf = new wchar_t[size / 2 + 2];
+    buf[0] = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, k_RegPath2, name, RRF_RT_REG_SZ, NULL, buf, &size) == ERROR_SUCCESS)
+      s = buf;
+    delete []buf;
+  }
+  return s;
+}
+
+void Set_PutStr(const wchar_t *name, const UString &val)
+{
+  HKEY key;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, k_RegPath2, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL) != ERROR_SUCCESS)
+    return;
+  RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)val.Ptr(), (DWORD)((val.Len() + 1) * sizeof(wchar_t)));
+  RegCloseKey(key);
+}
 
 static UStringVector g_HiddenPins; // pins of File Explorer that were removed from sidebar by user
 
@@ -176,6 +276,14 @@ static void Settings_SaveBool(HKEY key, const wchar_t *name, bool val)
 
 static void Settings_Load()
 {
+  Set_LoadAll();
+  g_Collapsed = Set_GetStr(L"Collapsed");
+  {
+    DWORD v = 0, size = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, k_RegPath, L"SideWidth", RRF_RT_REG_DWORD, NULL, &v, &size) == ERROR_SUCCESS
+        && v >= (DWORD)k_Side_W_Min && v <= (DWORD)k_Side_W_Max)
+      g_SideW = (int)v;
+  }
   HKEY key;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, k_RegPath, 0, KEY_READ, &key) != ERROR_SUCCESS)
     return;
@@ -307,11 +415,14 @@ static void ApplyConstantAlpha(HWND hwnd, bool enable)
   if (style2 != style)
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style2);
   if (enable)
-    SetLayeredWindowAttributes(hwnd, 0, 236, LWA_ALPHA);
+  {
+    static const BYTE k_Alpha[] = { 200, 214, 226, 240 };
+    SetLayeredWindowAttributes(hwnd, 0, k_Alpha[(unsigned)Set_Get(k_Set_Glass) % 4], LWA_ALPHA);
+  }
   RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
 }
 
-static void ApplyTransparency(HWND hwnd, bool enable)
+void ApplyTransparency(HWND hwnd, bool enable)
 {
   if (IsWindows11())
   {
@@ -334,13 +445,25 @@ static void ApplyTransparency(HWND hwnd, bool enable)
        Windows 10 moves and resizes acrylic windows very slowly. */
     policy.AccentState = 3;
     policy.AccentFlags = 2;
-    policy.GradientColor = 0xB8101010; // dark tint
+    static const DWORD k_Tint[] = { 0x600A0A0A, 0x8C0A0A0A, 0xA40C0C0C, 0xC0101010 }; // dark tint
+    policy.GradientColor = k_Tint[(unsigned)Set_Get(k_Set_Glass) % 4];
   }
   CWinCompAttrData data;
   data.Attribute = 19; // WCA_ACCENT_POLICY
   data.Data = &policy;
   data.SizeOfData = sizeof(policy);
   f(hwnd, &data);
+  if (hwnd != g_Main && !(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD))
+  {
+    // the system draws dark box behind the title of such window. So we hide that title
+    typedef HRESULT (WINAPI *Func_SetWindowThemeAttribute)(HWND, int, PVOID, DWORD);
+    const HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
+    const Func_SetWindowThemeAttribute g = ux ? (Func_SetWindowThemeAttribute)(void *)(void (*)())
+        GetProcAddress(ux, "SetWindowThemeAttribute") : NULL;
+    DWORD o[2] = { enable ? 1u : 0u, 1 }; // WTA_OPTIONS : flags, mask : WTNCA_NODRAWCAPTION
+    if (g)
+      g(hwnd, 1, o, sizeof(o)); // WTA_NONCLIENT
+  }
   RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
 }
 
@@ -354,6 +477,7 @@ static void CreateFonts()
     ReleaseDC(NULL, dc);
     if (g_Dpi < 96)
       g_Dpi = 96;
+    g_Dpi = MulDiv(g_Dpi, g_SetVals[k_Set_Zoom] ? g_SetVals[k_Set_Zoom] : 100, 100);
   }
   LOGFONTW lf;
   memset(&lf, 0, sizeof(lf));
@@ -368,6 +492,10 @@ static void CreateFonts()
   lf.lfWeight = FW_NORMAL;
   lf.lfHeight = -MulDiv(8, g_Dpi, 72);
   g_FontSmall = CreateFontIndirectW(&lf);
+  lf.lfWeight = FW_SEMIBOLD;
+  lf.lfHeight = -MulDiv(15, g_Dpi, 72);
+  g_FontTitle = CreateFontIndirectW(&lf);
+  lf.lfWeight = FW_NORMAL;
   wcscpy_s(lf.lfFaceName, L"Segoe MDL2 Assets");
   lf.lfHeight = -MulDiv(11, g_Dpi, 72);
   g_FontIcon = CreateFontIndirectW(&lf);
@@ -448,13 +576,13 @@ void ThemeOwnListView(HWND listView)
 
 // ---------- drawing helpers ----------
 
-static void FillR(HDC dc, const RECT &r, COLORREF c)
+void FillR(HDC dc, const RECT &r, COLORREF c)
 {
   SetBkColor(dc, c);
   ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, NULL, 0, NULL);
 }
 
-static void RoundR(HDC dc, const RECT &r, int radius, COLORREF fill, COLORREF border)
+void RoundR(HDC dc, const RECT &r, int radius, COLORREF fill, COLORREF border)
 {
   const HBRUSH brush = CreateSolidBrush(fill);
   const HPEN pen = CreatePen(PS_SOLID, 1, border);
@@ -467,7 +595,7 @@ static void RoundR(HDC dc, const RECT &r, int radius, COLORREF fill, COLORREF bo
   DeleteObject(pen);
 }
 
-static void Text(HDC dc, HFONT font, COLORREF color, const RECT &r, const wchar_t *s, UINT flags)
+void Text(HDC dc, HFONT font, COLORREF color, const RECT &r, const wchar_t *s, UINT flags)
 {
   const HGDIOBJ old = SelectObject(dc, font);
   SetTextColor(dc, color);
@@ -477,7 +605,7 @@ static void Text(HDC dc, HFONT font, COLORREF color, const RECT &r, const wchar_
   SelectObject(dc, old);
 }
 
-static int TextWidth(HDC dc, HFONT font, const wchar_t *s)
+int TextWidth(HDC dc, HFONT font, const wchar_t *s)
 {
   const HGDIOBJ old = SelectObject(dc, font);
   SIZE size;
@@ -487,20 +615,20 @@ static int TextWidth(HDC dc, HFONT font, const wchar_t *s)
   return size.cx;
 }
 
-static void Glyph(HDC dc, const RECT &r, wchar_t glyph, COLORREF color, HFONT font = NULL)
+void Glyph(HDC dc, const RECT &r, wchar_t glyph, COLORREF color, HFONT font)
 {
   const wchar_t s[2] = { glyph, 0 };
   Text(dc, font ? font : g_FontIcon, color, r, s, DT_CENTER | DT_VCENTER);
 }
 
-static RECT MakeRect(int x, int y, int w, int h)
+RECT MakeRect(int x, int y, int w, int h)
 {
   RECT r;
   r.left = x; r.top = y; r.right = x + w; r.bottom = y + h;
   return r;
 }
 
-static UString FormatSize(UInt64 v)
+UString FormatSize(UInt64 v)
 {
   static const wchar_t * const k_Units[] = { L"bytes", L"KB", L"MB", L"GB", L"TB" };
   wchar_t s[64];
@@ -535,7 +663,7 @@ static UString FormatDuration(UInt64 ms)
   return UString(s);
 }
 
-static UString FormatTimeLeft(UInt64 sec)
+UString FormatTimeLeft(UInt64 sec)
 {
   wchar_t s[64];
   if (sec < 60)
@@ -547,7 +675,7 @@ static UString FormatTimeLeft(UInt64 sec)
   return UString(s);
 }
 
-static UString GetLeafName(const UString &pathSpec)
+UString GetLeafName(const UString &pathSpec)
 {
   UString path = pathSpec;
   while (path.Len() > 1 && IS_PATH_SEPAR(path.Back()))
@@ -605,7 +733,7 @@ static int SysIconSize()
   return cx;
 }
 
-static void NavigateTo(const UString &path)
+void NavigateTo(const UString &path)
 {
   CPanel &panel = g_App.GetFocusedPanel();
   if (IsHomePath(path))
@@ -615,6 +743,192 @@ static void NavigateTo(const UString &path)
   panel.SetFocusToList();
 }
 
+
+// ---------- common functions of our windows ----------
+
+int DrawButton(HDC dc, CRecordVector<CHit> &hits, int x, int y, const wchar_t *text, wchar_t glyph,
+    int kind, int index, bool hot, bool enabled, bool primary)
+{
+  const int h = S(32);
+  int w = S(24);
+  if (glyph) w += S(18);
+  if (*text) w += TextWidth(dc, g_Font, text) + (glyph ? S(6) : 0);
+  const RECT r = MakeRect(x, y, w, h);
+  const COLORREF fill = !enabled ? k_Clr_Window : primary ? k_Clr_Accent : hot ? k_Clr_Active : k_Clr_Card;
+  RoundR(dc, r, S(8), fill, (enabled && primary) ? k_Clr_Accent : k_Clr_Border);
+  const COLORREF color = !enabled ? k_Clr_Disabled : primary ? RGB(0, 0, 0) : k_Clr_Text;
+  int tx = x + S(12);
+  if (glyph)
+  {
+    Glyph(dc, MakeRect(tx, y, S(18), h), glyph, color, g_FontIconSmall);
+    tx += S(24);
+  }
+  Text(dc, g_Font, color, MakeRect(tx, y, x + w - tx, h), text, DT_LEFT | DT_VCENTER);
+  if (enabled)
+    Hit_Add(hits, r, kind, index);
+  return x + w;
+}
+
+bool IsInstalledCopy()
+{
+  wchar_t s[MAX_PATH * 2];
+  s[0] = 0;
+  GetModuleFileNameW(NULL, s, MAX_PATH * 2 - 1);
+  const UString path (s);
+  const DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", s, MAX_PATH * 2);
+  if (len == 0 || len >= MAX_PATH * 2)
+    return false;
+  return path.IsEqualTo_NoCase(UString(s) + L"\\Programs\\" BLUNT_APP_NAME L"\\" BLUNT_APP_NAME L".exe");
+}
+
+CPaintBuf::CPaintBuf(HWND wnd): Wnd(wnd)
+{
+  Screen = BeginPaint(wnd, &ps);
+  GetClientRect(wnd, &rc);
+  dc = CreateCompatibleDC(Screen);
+  BITMAPINFO bi;
+  memset(&bi, 0, sizeof(bi));
+  bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+  bi.bmiHeader.biWidth = rc.right > 0 ? rc.right : 1;
+  bi.bmiHeader.biHeight = -(rc.bottom > 0 ? rc.bottom : 1);
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  void *bits = NULL;
+  Bmp = CreateDIBSection(Screen, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+  Bits = (DWORD *)bits;
+  OldBmp = SelectObject(dc, Bmp);
+}
+
+void CPaintBuf::AddSolid(const RECT &r, int diameter, const RECT *clip)
+{
+  // the part that is clipped has no round corners, but it's a very small mistake
+  CSolid s;
+  s.r = r;
+  s.Radius = diameter / 2;
+  if (clip && !IntersectRect(&s.r, &r, clip))
+    return;
+  Solid.Add(s);
+}
+
+CPaintBuf::~CPaintBuf()
+{
+  if (g_Transparent && Bits && rc.right > 0 && rc.bottom > 0)
+  {
+    /* GDI writes zero to alpha channel. So the system adds our colors to the picture behind the window.
+       It's good for text, but some parts must cover the picture. */
+    GdiFlush();
+    FOR_VECTOR (k, Solid)
+    {
+      const RECT &r = Solid[k].r;
+      const int radius = Solid[k].Radius;
+      for (int y = r.top < 0 ? 0 : r.top; y < r.bottom && y < rc.bottom; y++)
+      {
+        int dx = 0;
+        const int dy = (y < r.top + radius) ? r.top + radius - y : (y >= r.bottom - radius) ? y - (r.bottom - radius) + 1 : 0;
+        while (dy != 0 && dx < radius && (radius - dx) * (radius - dx) + dy * dy > radius * radius)
+          dx++;
+        for (int x = (r.left + dx < 0 ? 0 : r.left + dx); x < r.right - dx && x < rc.right; x++)
+          Bits[(size_t)y * (size_t)rc.right + (size_t)x] |= 0xFF000000;
+      }
+    }
+  }
+  BitBlt(Screen, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
+  SelectObject(dc, OldBmp);
+  DeleteObject(Bmp);
+  DeleteDC(dc);
+  EndPaint(Wnd, &ps);
+}
+
+HWND Win_Create(const wchar_t *className, WNDPROC proc, const wchar_t *title, int w, int h)
+{
+  WNDCLASSW wc;
+  memset(&wc, 0, sizeof(wc));
+  wc.style = CS_DBLCLKS;
+  wc.lpfnWndProc = proc;
+  wc.hInstance = g_hInstance;
+  wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+  wc.hIcon = (HICON)GetClassLongPtrW(g_Main, GCLP_HICON);
+  wc.lpszClassName = className;
+  RegisterClassW(&wc); // it fails, if the class was registered already
+  RECT r;
+  GetWindowRect(g_Main, &r);
+  w = S(w);
+  h = S(h);
+  const HWND hwnd = CreateWindowExW(0, className, title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+      r.left + (r.right - r.left - w) / 2, r.top + (r.bottom - r.top - h) / 2, w, h, NULL, NULL, g_hInstance, NULL);
+  if (!hwnd)
+    return NULL;
+  const HICON icon = (HICON)SendMessageW(g_Main, WM_GETICON, ICON_BIG, 0);
+  if (icon)
+  {
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, SendMessageW(g_Main, WM_GETICON, ICON_SMALL, 0));
+  }
+  ApplyDarkTitleBar(hwnd);
+  if (g_Transparent)
+    ApplyTransparency(hwnd, true);
+  return hwnd;
+}
+
+void Win_Show(HWND hwnd)
+{
+  ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(hwnd);
+}
+
+HWND Win_AddEdit(HWND parent, int id, const wchar_t *cue)
+{
+  const HWND e = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+      0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, g_hInstance, NULL);
+  SendMessageW(e, WM_SETFONT, (WPARAM)g_Font, TRUE);
+  SendMessageW(e, EM_LIMITTEXT, 250, 0);
+  SendMessageW(e, 0x1501 /* EM_SETCUEBANNER */, TRUE, (LPARAM)cue);
+  return e;
+}
+
+int Msg(HWND owner, const wchar_t *text, UINT flags) { return MessageBoxW(owner, text, BLUNT_APP_NAME, flags); }
+
+static BOOL CALLBACK ApplyGlass_Enum(HWND hwnd, LPARAM)
+{
+  wchar_t name[64];
+  name[0] = 0;
+  GetClassNameW(hwnd, name, 60);
+  if (wcsncmp(name, BLUNT_APP_NAME L"::", 18) == 0)
+    ApplyTransparency(hwnd, g_Transparent);
+  return TRUE;
+}
+
+void ApplyTransparencyAll() { EnumThreadWindows(GetCurrentThreadId(), ApplyGlass_Enum, 0); }
+
+bool DeleteToRecycleBin(HWND owner, const UStringVector &paths, bool silent)
+{
+  size_t size = 1;
+  FOR_VECTOR (i, paths)
+    size += paths[i].Len() + 1;
+  wchar_t *buf = new wchar_t[size]; // double null at the end
+  wchar_t *p = buf;
+  FOR_VECTOR (i, paths)
+  {
+    memcpy(p, paths[i].Ptr(), (paths[i].Len() + 1) * sizeof(wchar_t));
+    p += paths[i].Len() + 1;
+  }
+  *p = 0;
+  SHFILEOPSTRUCTW op;
+  memset(&op, 0, sizeof(op));
+  op.hwnd = owner;
+  op.wFunc = FO_DELETE;
+  op.pFrom = buf;
+  // FOF_WANTNUKEWARNING : the system asks, if the files are too big for Recycle Bin
+  op.fFlags = (FILEOP_FLAGS)(FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | (silent ? FOF_NOCONFIRMATION : 0));
+  const bool ok = !paths.IsEmpty() && SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+  delete []buf;
+  return ok;
+}
+
+
+static void Find_ShowTag(UInt32 tagId);
+static void ShowViewMenu(POINT ptScreen);
+static void Update_SaveValue(const wchar_t *name, DWORD type, const void *data, DWORD size);
 
 // ---------- hit regions ----------
 
@@ -636,16 +950,12 @@ enum
   k_Hit_Menu,
   k_Hit_Side,
   k_Hit_Cmd,
+  k_Hit_SideHead,
+  k_Hit_SideEject,
+  k_Hit_SideAddTag,
   k_Hit_WinMin,
   k_Hit_WinMax,
   k_Hit_WinClose
-};
-
-struct CHit
-{
-  RECT r;
-  int Kind;
-  int Index;
 };
 
 static CRecordVector<CHit> g_Hits;
@@ -654,16 +964,18 @@ static int g_Hot_Index = -1;
 static bool g_MouseTracking = false;
 static int g_Cap_DownKind = k_Hit_None;
 
-static void AddHit(const RECT &r, int kind, int index = 0)
+void Hit_Add(CRecordVector<CHit> &hits, const RECT &r, int kind, int index)
 {
   CHit h;
   h.r = r;
   h.Kind = kind;
   h.Index = index;
-  g_Hits.Add(h);
+  hits.Add(h);
 }
 
-static bool FindHit(const CRecordVector<CHit> &hits, POINT pt, int &kind, int &index)
+static void AddHit(const RECT &r, int kind, int index = 0) { Hit_Add(g_Hits, r, kind, index); }
+
+bool FindHit(const CRecordVector<CHit> &hits, POINT pt, int &kind, int &index)
 {
   for (unsigned i = hits.Size(); i != 0;)
   {
@@ -731,8 +1043,17 @@ static void Tab_BindCurrent()
 
 static void Tab_New()
 {
+  UString path = HomePath();
+  const int mode = Set_Get(k_Set_NewTab);
+  if (mode == 1 && !GetDownloadsFolder().IsEmpty())
+  {
+    path = GetDownloadsFolder();
+    path.Add_PathSepar();
+  }
+  else if (mode == 2 && !CurTab().Path.IsEmpty())
+    path = CurTab().Path;
   CTab &tab = g_Tabs.AddNew();
-  tab.Path = HomePath();
+  tab.Path = path;
   g_CurTab = g_Tabs.Size() - 1;
   // new tab gets its own history
   g_InHistNav = false;
@@ -755,7 +1076,10 @@ static void Tab_Close(unsigned index)
     return;
   if (g_Tabs.Size() == 1)
   {
-    PostMessageW(g_Main, WM_CLOSE, 0, 0);
+    if (Set_Get(k_Set_LastTab) == 1 && !IsHomePath(g_Tabs[0].Path))
+      NavigateTo(HomePath());
+    else
+      PostMessageW(g_Main, WM_CLOSE, 0, 0);
     return;
   }
   const bool wasCurrent = (index == g_CurTab);
@@ -910,6 +1234,9 @@ enum
   k_Side_Header,
   k_Side_Link,
   k_Side_Drive,
+  k_Side_Network,
+  k_Side_Tag,
+  k_Side_Tool,     // Id : 0 - download manager, 1 - BluntTree
   k_Side_Recycle,
   k_Side_Settings
 };
@@ -924,18 +1251,40 @@ struct CSideItem
   bool UserPin;
   bool Imported; // from Quick Access of File Explorer
   bool SizeDefined;
+  bool Ejectable;
+  bool Collapsed;  // for header
+  wchar_t Section; // for header
+  UInt32 Id;
+  COLORREF Color;  // for tag
   UInt64 Total;
   UInt64 Free;
-  CSideItem(): Kind(k_Side_Link), Icon(-1), GlyphChar(0), UserPin(false), Imported(false), SizeDefined(false), Total(0), Free(0) {}
+  CSideItem():
+      Kind(k_Side_Link), Icon(-1), GlyphChar(0), UserPin(false), Imported(false), SizeDefined(false),
+      Ejectable(false), Collapsed(false), Section(0), Id(0), Color(0), Total(0), Free(0) {}
+  bool IsBottom() const { return Kind == k_Side_Tool || Kind == k_Side_Recycle || Kind == k_Side_Settings; }
+  bool IsFolder() const { return Kind == k_Side_Link || Kind == k_Side_Drive; }
 };
 
 static CObjectVector<CSideItem> g_Side;
 
-static void Side_AddHeader(const wchar_t *text)
+// it returns false, if the section is closed
+static bool Side_AddHeader(const wchar_t *text, wchar_t section)
 {
   CSideItem &item = g_Side.AddNew();
   item.Kind = k_Side_Header;
   item.Text = text;
+  item.Section = section;
+  item.Collapsed = (g_Collapsed.Find(section) >= 0);
+  return !item.Collapsed;
+}
+
+// the icon of network path can be slow. So we draw glyph for such items
+static void Side_AddGlyphLink(const UString &text, const UString &path, wchar_t glyph)
+{
+  CSideItem &item = g_Side.AddNew();
+  item.Text = text;
+  item.Path = path;
+  item.GlyphChar = glyph;
 }
 
 static void Side_AddLink(const UString &text, const UString &pathSpec, bool userPin)
@@ -962,7 +1311,7 @@ static UString GetShellFolder(int csidl)
   return UString(s);
 }
 
-static UString GetDownloadsFolder()
+UString GetDownloadsFolder()
 {
   // FOLDERID_Downloads
   static const GUID k_Downloads = { 0x374DE290, 0x123F, 0x4565, { 0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B } };
@@ -1148,8 +1497,8 @@ static void Side_AddImported(bool pinned)
     {
       if (num == k_Import_NumRecent_Max)
         break;
-      if (num == 0)
-        Side_AddHeader(L"Recent folders");
+      if (num == 0 && !Side_AddHeader(L"Recent folders", L'R'))
+        break;
     }
     num++;
     CSideItem &item = g_Side.AddNew();
@@ -1190,6 +1539,23 @@ static int GetSysIconIndex_NoList(const UString &path)
   return sfi.iIcon;
 }
 
+static bool Drive_IsUsb(wchar_t letter)
+{
+  const wchar_t path[] = { L'\\', L'\\', L'.', L'\\', letter, L':', 0 };
+  const HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+  if (h == INVALID_HANDLE_VALUE)
+    return false;
+  // IOCTL_STORAGE_QUERY_PROPERTY : STORAGE_DEVICE_DESCRIPTOR
+  struct { DWORD PropertyId, QueryType; Byte Additional[4]; } q;
+  memset(&q, 0, sizeof(q));
+  DWORD d[256];
+  memset(d, 0, sizeof(d));
+  DWORD num = 0;
+  const bool ok = DeviceIoControl(h, 0x2D1400, &q, sizeof(q), d, sizeof(d), &num, NULL) && num >= 32;
+  CloseHandle(h);
+  return ok && d[7] == 7; // BusType == BusTypeUsb
+}
+
 static void Drives_Enumerate(CObjectVector<CSideItem> &items)
 {
   DWORD oldMode = 0;
@@ -1203,6 +1569,7 @@ static void Drives_Enumerate(CObjectVector<CSideItem> &items)
       item.Kind = k_Side_Drive;
       item.Path = p;
       const UINT type = GetDriveTypeW(p);
+      item.Ejectable = (type == DRIVE_REMOVABLE || type == DRIVE_CDROM || (type == DRIVE_FIXED && Drive_IsUsb(p[0])));
       wchar_t label[MAX_PATH + 2];
       label[0] = 0;
       // we don't wait for empty CD drive or disconnected network drive
@@ -1281,10 +1648,93 @@ static bool Drives_AreSame(const CObjectVector<CSideItem> &a, const CObjectVecto
     const CSideItem &x = a[i];
     const CSideItem &y = b[i];
     if (x.Path != y.Path || x.Text != y.Text || x.Icon != y.Icon || x.SizeDefined != y.SizeDefined
-        || x.Total != y.Total || x.Free != y.Free)
+        || x.Total != y.Total || x.Free != y.Free || x.Ejectable != y.Ejectable)
       return false;
   }
   return true;
+}
+
+/* ---------- cloud folders and Linux systems ----------
+   We read only the registry and local settings of these programs. So it's fast. */
+
+static CObjectVector<CSideItem> g_Cloud;
+
+static void Cloud_Add(const UString &pathSpec, const UString &name, wchar_t glyph)
+{
+  UString path = pathSpec;
+  if (path.Len() < 4)
+    return;
+  if (!IS_PATH_SEPAR(path.Back()))
+    path.Add_PathSepar();
+  FOR_VECTOR (i, g_Cloud)
+    if (ArePathsEqual(g_Cloud[i].Path, path))
+      return;
+  CSideItem &item = g_Cloud.AddNew();
+  item.Text = name.IsEmpty() ? GetLeafName(pathSpec) : name;
+  item.Path = path;
+  item.GlyphChar = glyph;
+}
+
+static UString Env_Get(const wchar_t *name)
+{
+  wchar_t s[MAX_PATH * 2];
+  const DWORD len = GetEnvironmentVariableW(name, s, Z7_ARRAY_SIZE(s));
+  return (len == 0 || len >= Z7_ARRAY_SIZE(s)) ? UString() : UString(s);
+}
+
+static void Cloud_Load()
+{
+  g_Cloud.Clear();
+  HKEY root;
+  // OneDrive, Google Drive, iCloud, Dropbox and other programs register their folders there
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager",
+      0, KEY_READ | KEY_WOW64_64KEY, &root) == ERROR_SUCCESS)
+  {
+    wchar_t name[300];
+    for (DWORD i = 0; RegEnumKeyW(root, i, name, 256) == ERROR_SUCCESS; i++)
+    {
+      UString sub (name);
+      sub += L"\\UserSyncRoots";
+      HKEY key;
+      if (RegOpenKeyExW(root, sub, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        continue;
+      for (DWORD k = 0;; k++)
+      {
+        wchar_t val[200], data[MAX_PATH * 2];
+        DWORD valLen = Z7_ARRAY_SIZE(val), size = sizeof(data) - 2, type = 0;
+        memset(data, 0, sizeof(data));
+        if (RegEnumValueW(key, k, val, &valLen, NULL, &type, (LPBYTE)data, &size) != ERROR_SUCCESS)
+          break;
+        // another user can have own folder
+        if (type == REG_SZ && GetFileAttributesW(data) != INVALID_FILE_ATTRIBUTES)
+          Cloud_Add(UString(data), UString(), k_Gl_Cloud);
+      }
+      RegCloseKey(key);
+    }
+    RegCloseKey(root);
+  }
+  Cloud_Add(Env_Get(L"OneDriveConsumer"), UString(), k_Gl_Cloud);
+  Cloud_Add(Env_Get(L"OneDriveCommercial"), UString(), k_Gl_Cloud);
+  {
+    const UString s = Env_Get(L"USERPROFILE") + L"\\Dropbox";
+    if (Hist_IsDir(s))
+      Cloud_Add(s, UString(), k_Gl_Cloud);
+  }
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", 0, KEY_READ, &root) == ERROR_SUCCESS)
+  {
+    wchar_t name[300];
+    for (DWORD i = 0; RegEnumKeyW(root, i, name, 256) == ERROR_SUCCESS; i++)
+    {
+      wchar_t distr[200];
+      DWORD size = sizeof(distr);
+      if (RegGetValueW(root, name, L"DistributionName", RRF_RT_REG_SZ, NULL, distr, &size) != ERROR_SUCCESS)
+        continue;
+      const UString d (distr);
+      if (!d.IsPrefixedBy(L"docker-desktop"))
+        Cloud_Add(UString(L"\\\\wsl$\\") + d, d, k_Gl_Linux);
+    }
+    RegCloseKey(root);
+  }
 }
 
 static void Side_Build()
@@ -1296,7 +1746,8 @@ static void Side_Build()
     item.Path = HomePath();
     item.GlyphChar = k_Gl_Home;
   }
-  Side_AddHeader(L"Pinned");
+  if (Side_AddHeader(L"Pinned", L'P'))
+  {
   Side_AddLink(UString(L"Desktop"), GetShellFolder(CSIDL_DESKTOPDIRECTORY), false);
   Side_AddLink(UString(L"Downloads"), GetDownloadsFolder(), false);
   Side_AddLink(UString(L"Documents"), GetShellFolder(CSIDL_PERSONAL), false);
@@ -1306,11 +1757,48 @@ static void Side_Build()
   FOR_VECTOR (i, g_Pins)
     Side_AddLink(GetLeafName(g_Pins[i]), g_Pins[i], true);
   Side_AddImported(true);
+  }
 
-  Side_AddHeader(L"Drives");
-  FOR_VECTOR (i, g_Drives)
-    g_Side.Add(g_Drives[i]);
-  Side_AddImported(false);
+  if (Side_AddHeader(L"Drives", L'D'))
+    FOR_VECTOR (i, g_Drives)
+      g_Side.Add(g_Drives[i]);
+  if (Set_Get(k_Set_SideRecent))
+    Side_AddImported(false);
+  if (Set_Get(k_Set_SideCloud) && !g_Cloud.IsEmpty() && Side_AddHeader(L"Cloud and Linux", L'C'))
+    FOR_VECTOR (i, g_Cloud)
+      Side_AddGlyphLink(g_Cloud[i].Text, g_Cloud[i].Path, g_Cloud[i].GlyphChar);
+  if (Set_Get(k_Set_SideNetwork) && Side_AddHeader(L"Network", L'N'))
+  {
+    int iconIndex;
+    CSideItem &item = g_Side.AddNew();
+    item.Kind = k_Side_Network;
+    item.Text = L"Network";
+    item.Path = RootFolder_GetName_Network(iconIndex);
+    item.Path.Add_PathSepar();
+    item.GlyphChar = k_Gl_Network;
+  }
+  if (Set_Get(k_Set_SideTags) && Side_AddHeader(L"Tags", L'T'))
+  {
+    const CObjectVector<CTag> &tags = Tags_Get();
+    FOR_VECTOR (i, tags)
+    {
+      CSideItem &item = g_Side.AddNew();
+      item.Kind = k_Side_Tag;
+      item.Text = tags[i].Name;
+      item.Id = tags[i].Id;
+      item.Color = tags[i].Color;
+      item.GlyphChar = k_Gl_Tag;
+    }
+  }
+  if (Set_Get(k_Set_SideTools))
+    for (unsigned i = 0; i < 2; i++)
+    {
+      CSideItem &item = g_Side.AddNew();
+      item.Kind = k_Side_Tool;
+      item.Id = i;
+      item.Text = (i == 0) ? L"Download manager" : L"BluntTree";
+      item.GlyphChar = (i == 0) ? k_Gl_Download : k_Gl_Tree;
+    }
   {
     CSideItem &item = g_Side.AddNew();
     item.Kind = k_Side_Recycle;
@@ -1336,6 +1824,23 @@ static void Side_Build()
         g_SysImageList = (HIMAGELIST)res;
     }
   }
+}
+
+void Side_Refresh()
+{
+  Side_Build();
+  Chrome_Invalidate();
+}
+
+static void Side_ToggleSection(wchar_t section)
+{
+  const int pos = g_Collapsed.Find(section);
+  if (pos >= 0)
+    g_Collapsed.Delete((unsigned)pos);
+  else
+    g_Collapsed += section;
+  Set_PutStr(L"Collapsed", g_Collapsed);
+  Side_Refresh();
 }
 
 static void Pin_Current()
@@ -1375,7 +1880,8 @@ enum
   k_Cmd_Cut = -2,
   k_Cmd_Copy = -3,
   k_Cmd_Paste = -4,
-  k_Cmd_Scan = -5
+  k_Cmd_Scan = -5,
+  k_Cmd_View = -6
 };
 
 struct CCmdButton
@@ -1395,6 +1901,8 @@ static const CCmdButton k_CmdButtons[] =
   { k_Gl_Rename, NULL, IDM_RENAME },
   { k_Gl_Delete, NULL, IDM_DELETE },
   { k_Gl_Info, NULL, IDM_PROPERTIES },
+  { 0, NULL, k_Cmd_Sep },
+  { k_Gl_View, L"View", k_Cmd_View },
   { 0, NULL, k_Cmd_Sep },
   { 0, L"Copy to", IDM_COPY_TO },
   { 0, L"Move to", IDM_MOVE_TO },
@@ -1546,6 +2054,15 @@ static const wchar_t * const k_Hist_FileName = L"history.txt";
 static HWND g_HistWnd;
 static void Hist_Reload();
 
+static UString Hist_GetPath(bool createDir);
+
+UString GetAppDataPath(const wchar_t *name)
+{
+  UString s = Hist_GetPath(true);
+  s.DeleteFrom((unsigned)(s.ReverseFind_PathSepar() + 1));
+  return s.IsEmpty() ? s : s + name;
+}
+
 static UString Hist_GetPath(bool createDir)
 {
   wchar_t buf[MAX_PATH + 2];
@@ -1582,6 +2099,8 @@ static void Hist_AddLine(UString &line, const CHistItem &h)
 
 static void Hist_Write(const UString &text, bool append)
 {
+  if (append && !Set_Get(k_Set_KeepHistory))
+    return;
   const UString path = Hist_GetPath(true);
   if (path.IsEmpty())
     return;
@@ -2152,6 +2671,28 @@ static void Scan_OnDone(CScanResult *res)
 
 
 
+void Down_OnFinished(const UString &name, const UString &path, bool ok, const UString &detail)
+{
+  COp op;
+  op.State = ok ? k_Op_Done : k_Op_Errors;
+  op.Title = L"Download: ";
+  op.Title += name;
+  op.Detail = detail;
+  op.Dst = path;
+  Hist_Add(op);
+  if (ok && !path.IsEmpty() && Set_Get(k_Set_DlScan))
+  {
+    UStringVector paths;
+    paths.Add(path);
+    const bool enabled = g_ScanEnabled;
+    g_ScanEnabled = true;
+    Scan_Start(paths, UString());
+    g_ScanEnabled = enabled;
+  }
+  Chrome_Invalidate();
+}
+
+
 // ---------- updates ----------
 
 static const UINT k_Msg_Update = WM_APP + 0x219; // lParam : (CUpdateJob *)
@@ -2454,7 +2995,7 @@ static void Hist_Layout()
   MoveWindow(GetDlgItem(g_HistWnd, k_HistId_Clear), rc.right - S(12) - S(130), y, S(130), S(30), TRUE);
 }
 
-static bool Hist_IsDir(const UString &path)
+bool Hist_IsDir(const UString &path)
 {
   const DWORD attrib = GetFileAttributesW(path);
   return attrib != INVALID_FILE_ATTRIBUTES && (attrib & FILE_ATTRIBUTE_DIRECTORY) != 0;
@@ -2530,8 +3071,12 @@ static LRESULT CALLBACK Hist_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPA
         if ((item.mask & LVIF_TEXT) && (unsigned)item.iItem < g_HistItems.Size())
         {
           const CHistItem &h = g_HistItems[(unsigned)item.iItem];
+          wchar_t time[64];
+          lstrcpynW(time, h.Time, 60);
+          Time_FixText(time);
+          const UString timeString (time);
           const UString &s =
-              item.iSubItem == 0 ? h.Time :
+              item.iSubItem == 0 ? timeString :
               item.iSubItem == 1 ? h.Title :
               item.iSubItem == 2 ? h.Detail :
               item.iSubItem == 3 ? h.Src : h.Dst;
@@ -2718,7 +3263,7 @@ static void Center_Update()
   Chrome_Invalidate();
 }
 
-static void DrawProgressBar(HDC dc, const RECT &r, UInt64 completed, UInt64 total, COLORREF color)
+void DrawProgressBar(HDC dc, const RECT &r, UInt64 completed, UInt64 total, COLORREF color)
 {
   FillR(dc, r, k_Clr_Active);
   if (total == 0 || total == (UInt64)(Int64)-1)
@@ -3257,6 +3802,10 @@ struct CFoundItem
 
 struct CSearchJob
 {
+  bool IsTag;
+  bool SkipHidden;
+  bool SkipFolders;
+  CObjectVector<CTagFile> TagFiles;
   HWND Wnd;
   LONG Id;
   UString Dir;
@@ -3267,6 +3816,7 @@ struct CSearchBatch
 {
   LONG Id;
   CObjectVector<CFoundItem> Items;
+  UStringVector MovedFrom, MovedTo; // tagged files
   UString Dir; // current folder
   UInt64 NumFiles;
   UInt64 NumDenied;
@@ -3281,6 +3831,8 @@ static HWND g_FindWnd, g_FindList;
 static CObjectVector<CFoundItem> g_FindItems;
 static UString g_Find_Status, g_Find_Dir, g_Find_Mask;
 static bool g_Find_Running;
+static bool g_Find_IsTag;
+static UString g_Find_Title;
 
 enum { k_FindId_List = 100, k_FindId_Open, k_FindId_Goto, k_FindId_Stop };
 
@@ -3312,6 +3864,31 @@ static DWORD WINAPI Find_Thread(LPVOID param)
   unsigned numFound = 0;
   DWORD tick = GetTickCount();
   CSearchBatch *batch = Find_NewBatch(job->Id);
+  if (job->IsTag)
+  {
+    dirs.Clear();
+    FOR_VECTOR (i, job->TagFiles)
+    {
+      if (g_Find_Id != job->Id)
+        break;
+      numFiles++;
+      CTagFile f = job->TagFiles[i];
+      WIN32_FILE_ATTRIBUTE_DATA a;
+      if (!Tag_Resolve(f) || !GetFileAttributesExW(f.Path, GetFileExInfoStandard, &a))
+        continue;
+      if (!(f.Path == job->TagFiles[i].Path))
+      {
+        batch->MovedFrom.Add(job->TagFiles[i].Path);
+        batch->MovedTo.Add(f.Path);
+      }
+      CFoundItem &item = batch->Items.AddNew();
+      item.Path = f.Path;
+      item.Size = ((UInt64)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+      item.Time = a.ftLastWriteTime;
+      item.IsDir = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+      item.Icon = -2;
+    }
+  }
   while (!dirs.IsEmpty() && g_Find_Id == job->Id && numFound < k_Find_NumItems_Max)
   {
     const UString dir = dirs.Back();
@@ -3334,6 +3911,8 @@ static DWORD WINAPI Find_Thread(LPVOID param)
       const wchar_t *name = fd.cFileName;
       if (name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0)))
         continue;
+      if (job->SkipHidden && (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0)
+        continue;
       numFiles++;
       const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
       // links to folders can be recursive
@@ -3344,7 +3923,7 @@ static DWORD WINAPI Find_Thread(LPVOID param)
         sub.Add_PathSepar();
         dirs.Add(sub);
       }
-      if (Search_DoesMatch(job->Mask, name))
+      if (!(isDir && job->SkipFolders) && Search_DoesMatch(job->Mask, name))
       {
         CFoundItem &item = batch->Items.AddNew();
         item.Path = dir + name;
@@ -3390,7 +3969,7 @@ static void Find_Layout()
   InvalidateRect(g_FindWnd, NULL, TRUE);
 }
 
-static void Find_Start(const UString &dir, const UString &mask)
+static void Find_Start(const UString &dir, const UString &mask, UInt32 tagId = 0)
 {
   g_FindItems.Clear();
   ListView_SetItemCountEx(g_FindList, 0, 0);
@@ -3401,11 +3980,22 @@ static void Find_Start(const UString &dir, const UString &mask)
   job->Id = InterlockedIncrement(&g_Find_Id);
   job->Dir = dir;
   job->Mask = mask;
-  UString title (L"Search for \"");
+  job->IsTag = (tagId != 0);
+  job->SkipHidden = !Set_Get(k_Set_SearchHidden);
+  job->SkipFolders = !Set_Get(k_Set_SearchFolders);
+  if (tagId != 0)
+    Tags_GetFiles(tagId, job->TagFiles);
+  g_Find_IsTag = job->IsTag;
+  UString title (tagId != 0 ? L"Tag \"" : L"Search for \"");
   title += mask;
-  title += L"\" in ";
-  title += dir;
+  title += L"\"";
+  if (tagId == 0)
+  {
+    title += L" in ";
+    title += dir;
+  }
   SetWindowTextW(g_FindWnd, title);
+  g_Find_Title = title;
   const HANDLE h = CreateThread(NULL, 0, Find_Thread, job, 0, NULL);
   g_Find_Running = (h != NULL);
   g_Find_Status = g_Find_Running ? L"Searching..." : L"The search can not be started";
@@ -3427,9 +4017,28 @@ static void Find_OnBatch(CSearchBatch *b)
       ListView_SetItemCountEx(g_FindList, (int)g_FindItems.Size(), LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
     UString s;
     s.Add_UInt32(g_FindItems.Size());
+    if (g_Find_IsTag)
+    {
+      s += L" tagged";
+      if (b->NumFiles > g_FindItems.Size())
+      {
+        s += L"  \x00B7  ";
+        s.Add_UInt64(b->NumFiles - g_FindItems.Size());
+        s += L" more were deleted, or their drive is not connected";
+      }
+      if (b->NumFiles == 0)
+        s = L"No files have this tag. Right-click files > Tags to add it.";
+      if (!b->MovedFrom.IsEmpty() && Tags_SetMoved(b->MovedFrom, b->MovedTo))
+        InvalidateRect(g_App.GetFocusedPanel()._listView, NULL, TRUE);
+    }
+    else
+    {
     s += L" found  \x00B7  ";
     s.Add_UInt64(b->NumFiles);
     s += L" checked";
+    }
+    s += L"  \x00B7  ";
+    s += g_Find_Title;
     if (b->Finished)
     {
       g_Find_Running = false;
@@ -3457,7 +4066,7 @@ static void Find_OnBatch(CSearchBatch *b)
   delete b;
 }
 
-static void Nav_ToItem(const UString &path)
+void Nav_ToItem(const UString &path)
 {
   const int pos = path.ReverseFind_PathSepar();
   if (pos < 0)
@@ -3602,6 +4211,7 @@ static LRESULT CALLBACK Find_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPA
               wchar_t t[40];
               swprintf_s(t, L"%04u-%02u-%02u %02u:%02u", (unsigned)st.wYear, (unsigned)st.wMonth,
                   (unsigned)st.wDay, (unsigned)st.wHour, (unsigned)st.wMinute);
+              Time_FixText(t);
               s = t;
             }
           }
@@ -3689,6 +4299,18 @@ static bool Find_CreateWindow()
   return true;
 }
 
+static void Find_ShowTag(UInt32 tagId)
+{
+  Tags_Refresh();
+  const int index = Tags_Find(tagId);
+  if (index < 0 || (!g_FindWnd && !Find_CreateWindow()))
+    return;
+  const UString name = Tags_Get()[(unsigned)index].Name;
+  Find_Start(UString(), name, tagId);
+  Win_Show(g_FindWnd);
+  SetFocus(g_FindList);
+}
+
 static void Search_OnKey(WPARAM key)
 {
   CPanel &panel = g_App.GetFocusedPanel();
@@ -3734,9 +4356,7 @@ static void Paint_Caption(HWND hwnd, HDC dc, const RECT &rc)
   const int h = S(k_Cap_H);
   FillR(dc, MakeRect(0, 0, rc.right, h), k_Clr_TabBar);
   const int iconSize = S(16);
-  static HICON icon = NULL;
-  if (!icon)
-    icon = (HICON)LoadImageW(g_hInstance, MAKEINTRESOURCEW(IDI_ICON), IMAGE_ICON, iconSize, iconSize, 0);
+  const HICON icon = (HICON)SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0);
   if (icon)
     DrawIconEx(dc, S(10), (h - iconSize) / 2, icon, iconSize, iconSize, 0, NULL, DI_NORMAL);
 
@@ -3966,21 +4586,47 @@ static void Paint_Nav(HDC dc, const RECT &rc)
 
 static int g_Side_Scroll = 0;
 static int g_Side_ScrollMax = 0;
+static bool g_Side_Resizing = false;
+
+static bool Side_IsBorder(POINT pt)
+{
+  const int x = S(g_SideW);
+  return pt.y > S(k_Cap_H + k_TabBar_H + k_Nav_H) && pt.x >= x - S(4) && pt.x < x + S(3);
+}
+
+static void Side_SetWidth(HWND hwnd, int width)
+{
+  if (width < k_Side_W_Min) width = k_Side_W_Min;
+  if (width > k_Side_W_Max) width = k_Side_W_Max;
+  if (width == g_SideW)
+    return;
+  g_SideW = width;
+  RECT rc;
+  GetClientRect(hwnd, &rc);
+  SendMessageW(hwnd, WM_SIZE, IsZoomed(hwnd) ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+}
+
+static void Side_SaveWidth()
+{
+  const DWORD v = (DWORD)g_SideW;
+  Update_SaveValue(L"SideWidth", REG_DWORD, &v, sizeof(v));
+}
 
 static void Paint_Side(HDC dc, const RECT &rc)
 {
   const int top = S(k_Cap_H + k_TabBar_H + k_Nav_H);
-  RECT bar = MakeRect(0, top, S(k_Side_W), rc.bottom - top);
+  RECT bar = MakeRect(0, top, S(g_SideW), rc.bottom - top);
   FillR(dc, bar, k_Clr_Window);
   const UString &curPath = g_App.GetFocusedPanel()._currentFolderPrefix;
   const int iconSize = SysIconSize();
   const int xPad = S(8);
-  const int w = S(k_Side_W) - xPad * 2;
+  const int w = S(g_SideW) - xPad * 2;
+  const bool bars = (Set_Get(k_Set_DriveBars) != 0);
 
-  // 2 last items (Recycle Bin, Settings) are at the bottom
+  // the tools, Recycle Bin and Settings are at the bottom
   unsigned numBottom = 0;
   FOR_VECTOR (k, g_Side)
-    if (g_Side[k].Kind == k_Side_Recycle || g_Side[k].Kind == k_Side_Settings)
+    if (g_Side[k].IsBottom())
       numBottom++;
   const int itemH = S(32);
   const int yBottom = rc.bottom - S(6) - (int)numBottom * itemH;
@@ -3991,10 +4637,10 @@ static void Paint_Side(HDC dc, const RECT &rc)
     FOR_VECTOR (k, g_Side)
     {
       const CSideItem &item = g_Side[k];
-      if (item.Kind == k_Side_Recycle || item.Kind == k_Side_Settings)
+      if (item.IsBottom())
         continue;
       total += item.Kind == k_Side_Header ? S(30) :
-          (item.Kind == k_Side_Drive && item.SizeDefined) ? S(40) : itemH;
+          (item.Kind == k_Side_Drive && item.SizeDefined && bars) ? S(40) : itemH;
     }
     g_Side_ScrollMax = total - (yBottom - S(4) - top);
     if (g_Side_ScrollMax < 0)
@@ -4002,14 +4648,14 @@ static void Paint_Side(HDC dc, const RECT &rc)
     if (g_Side_Scroll > g_Side_ScrollMax)
       g_Side_Scroll = g_Side_ScrollMax;
   }
-  const RECT clip = MakeRect(0, top, S(k_Side_W), yBottom - S(4) - top);
+  const RECT clip = MakeRect(0, top, S(g_SideW), yBottom - S(4) - top);
   if (g_Side_ScrollMax != 0 && clip.bottom > clip.top)
   {
     const int viewH = clip.bottom - clip.top;
     int barH = (int)((Int64)viewH * viewH / (viewH + g_Side_ScrollMax));
     if (barH < S(24))
       barH = S(24);
-    const RECT rb = MakeRect(S(k_Side_W) - S(4), top + (viewH - barH) * g_Side_Scroll / g_Side_ScrollMax, S(3), barH);
+    const RECT rb = MakeRect(S(g_SideW) - S(4), top + (viewH - barH) * g_Side_Scroll / g_Side_ScrollMax, S(3), barH);
     FillR(dc, rb, k_Clr_Disabled);
   }
   int y = top + S(4) - g_Side_Scroll;
@@ -4019,16 +4665,33 @@ static void Paint_Side(HDC dc, const RECT &rc)
   FOR_VECTOR (i, g_Side)
   {
     const CSideItem &item = g_Side[i];
-    const bool isBottom = (item.Kind == k_Side_Recycle || item.Kind == k_Side_Settings);
+    const bool isBottom = item.IsBottom();
     if (item.Kind == k_Side_Header)
     {
-      RECT r = MakeRect(xPad + S(8), y + S(6), w - S(16), S(24));
-      if (r.bottom > clip.top && r.top < clip.bottom)
-        Text(dc, g_FontSmall, k_Clr_TextDim, r, item.Text, DT_LEFT | DT_VCENTER);
+      RECT r = MakeRect(xPad, y + S(6), w, S(24));
+      RECT rh;
+      if (IntersectRect(&rh, &r, &clip))
+      {
+        const bool hotHead = IsHot(k_Hit_SideHead, (int)i);
+        AddHit(rh, k_Hit_SideHead, (int)i);
+        RECT rt = MakeRect(r.left + S(8), r.top, w - S(56), S(24));
+        Text(dc, g_FontSmall, hotHead ? k_Clr_Text : k_Clr_TextDim, rt, item.Text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        Glyph(dc, MakeRect(r.right - S(24), r.top, S(20), S(24)), item.Collapsed ? k_Gl_Chevron : k_Gl_ChevronDown,
+            hotHead ? k_Clr_Text : k_Clr_TextDim, g_FontIconSmall);
+        if (item.Section == L'T')
+        {
+          const RECT ra = MakeRect(r.right - S(48), r.top, S(22), S(24));
+          const bool hotAdd = IsHot(k_Hit_SideAddTag, (int)i);
+          Glyph(dc, ra, k_Gl_Add, hotAdd ? k_Clr_Accent : k_Clr_TextDim, g_FontIconSmall);
+          RECT ra2;
+          if (IntersectRect(&ra2, &ra, &clip))
+            AddHit(ra2, k_Hit_SideAddTag, (int)i);
+        }
+      }
       y += S(30);
       continue;
     }
-    const int h = (item.Kind == k_Side_Drive && item.SizeDefined) ? S(40) : itemH;
+    const int h = (item.Kind == k_Side_Drive && item.SizeDefined && bars) ? S(40) : itemH;
     int yItem;
     if (isBottom)
     {
@@ -4063,19 +4726,50 @@ static void Paint_Side(HDC dc, const RECT &rc)
         IntersectRect(&rh, &r, &clip);
       AddHit(rh, k_Hit_Side, (int)i);
     }
-    const int textH = (item.Kind == k_Side_Drive && item.SizeDefined) ? S(26) : (r.bottom - r.top);
+    const int textH = (item.Kind == k_Side_Drive && item.SizeDefined && bars) ? S(26) : (r.bottom - r.top);
     if (item.GlyphChar != 0 || item.Icon < 0)
     {
       RECT ri = MakeRect(r.left + S(10), r.top, iconSize, textH);
       Glyph(dc, ri, item.GlyphChar != 0 ? item.GlyphChar : k_Gl_Folder,
-          item.Kind == k_Side_Link ? k_Clr_Accent : k_Clr_Text, g_FontIconSmall);
+          item.Kind == k_Side_Tag ? item.Color :
+          (item.Kind == k_Side_Link || item.Kind == k_Side_Network || item.Kind == k_Side_Tool) ? k_Clr_Accent : k_Clr_Text,
+          g_FontIconSmall);
     }
     else
       DrawSysIcon(dc, item.Icon, r.left + S(10), r.top + (textH - iconSize) / 2);
     RECT rt = MakeRect(r.left + S(10) + iconSize + S(10), r.top, 0, textH);
     rt.right = r.right - S(8);
+    if (item.Ejectable)
+    {
+      const RECT re = MakeRect(r.right - S(28), r.top, S(26), textH);
+      const COLORREF color = IsHot(k_Hit_SideEject, (int)i) ? k_Clr_Accent : k_Clr_TextDim;
+      const int cx = (re.left + re.right) / 2, cy = (re.top + re.bottom) / 2, s = S(5);
+      const HGDIOBJ oldB = SelectObject(dc, GetStockObject(DC_BRUSH));
+      const HGDIOBJ oldP = SelectObject(dc, GetStockObject(DC_PEN));
+      SetDCBrushColor(dc, color);
+      SetDCPenColor(dc, color);
+      const POINT pts[3] = { { cx - s, cy + 1 }, { cx, cy - s + 1 }, { cx + s, cy + 1 } };
+      Polygon(dc, pts, 3);
+      FillR(dc, MakeRect(cx - s, cy + S(3), s * 2 + 1, S(2)), color);
+      SelectObject(dc, oldB);
+      SelectObject(dc, oldP);
+      RECT re2;
+      if (IntersectRect(&re2, &re, &clip))
+        AddHit(re2, k_Hit_SideEject, (int)i);
+      rt.right = re.left - S(2);
+    }
+    if (item.Kind == k_Side_Tool && item.Id == 0 && Down_GetNumActive() != 0)
+    {
+      UString num;
+      num.Add_UInt32(Down_GetNumActive());
+      const int wn = TextWidth(dc, g_FontSmall, num) + S(12);
+      const RECT rn = MakeRect(r.right - S(8) - wn, r.top + (textH - S(18)) / 2, wn, S(18));
+      RoundR(dc, rn, S(9), k_Clr_Accent, k_Clr_Accent);
+      Text(dc, g_FontSmall, RGB(0, 0, 0), rn, num, DT_CENTER | DT_VCENTER);
+      rt.right = rn.left - S(4);
+    }
     Text(dc, g_Font, k_Clr_Text, rt, item.Text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
-    if (item.Kind == k_Side_Drive && item.SizeDefined)
+    if (item.Kind == k_Side_Drive && item.SizeDefined && bars)
     {
       RECT rb = MakeRect(rt.left, r.top + S(28), r.right - S(12) - rt.left, S(3));
       const UInt64 used = item.Total - item.Free;
@@ -4085,11 +4779,13 @@ static void Paint_Side(HDC dc, const RECT &rc)
   }
   if (clipped)
     RestoreDC(dc, savedDC);
+  // the mouse can move that line
+  FillR(dc, MakeRect(S(g_SideW) - 1, top, 1, rc.bottom - top), g_Side_Resizing ? k_Clr_Accent : k_Clr_Border);
 }
 
 static void Paint_Cmd(HDC dc, const RECT &rc)
 {
-  const int x0 = S(k_Side_W);
+  const int x0 = S(g_SideW);
   const int y0 = S(k_Cap_H + k_TabBar_H + k_Nav_H);
   RECT bar = MakeRect(x0, y0, rc.right - x0, S(k_Cmd_H));
   FillR(dc, bar, k_Clr_Content);
@@ -4111,8 +4807,9 @@ static void Paint_Cmd(HDC dc, const RECT &rc)
       continue;
     }
     int w = S(34);
+    const bool hasMenu = (b.Cmd == k_Cmd_New || b.Cmd == k_Cmd_View);
     if (b.Text)
-      w = TextWidth(dc, g_Font, b.Text) + S(20) + (b.GlyphChar ? S(22) : 0) + (b.Cmd == k_Cmd_New ? S(14) : 0);
+      w = TextWidth(dc, g_Font, b.Text) + S(20) + (b.GlyphChar ? S(22) : 0) + (hasMenu ? S(14) : 0);
     if (x + w > rc.right - S(150))
       break;
     RECT r = MakeRect(x, y, w, h);
@@ -4127,9 +4824,9 @@ static void Paint_Cmd(HDC dc, const RECT &rc)
     }
     if (b.Text)
     {
-      RECT rt = MakeRect(xt, r.top, r.right - xt - (b.Cmd == k_Cmd_New ? S(14) : 0), h);
+      RECT rt = MakeRect(xt, r.top, r.right - xt - (hasMenu ? S(14) : 0), h);
       Text(dc, g_Font, k_Clr_Text, rt, b.Text, DT_CENTER | DT_VCENTER);
-      if (b.Cmd == k_Cmd_New)
+      if (hasMenu)
       {
         RECT rc2 = MakeRect(r.right - S(20), r.top, S(16), h);
         Glyph(dc, rc2, k_Gl_ChevronDown, k_Clr_TextDim, g_FontIconSmall);
@@ -4155,7 +4852,7 @@ static void Paint_Cmd(HDC dc, const RECT &rc)
 
 static void Paint_Status(HDC dc, const RECT &rc)
 {
-  const int x0 = S(k_Side_W);
+  const int x0 = S(g_SideW);
   const int y0 = rc.bottom - S(k_Status_H);
   RECT bar = MakeRect(x0, y0, rc.right - x0, S(k_Status_H));
   FillR(dc, bar, k_Clr_Content);
@@ -4266,10 +4963,13 @@ static void ShowMainMenu(POINT ptScreen)
   AppendMenuW(popup, MF_STRING, IDM_BLUNT_SCAN_NOW, L"Scan selected items now");
   AppendMenuW(popup, MF_STRING | (g_Center_Visible ? MF_CHECKED : 0), IDM_BLUNT_STATUS_CENTER, L"Status Center");
   AppendMenuW(popup, MF_STRING, IDM_BLUNT_HISTORY, L"Recent operations...");
+  AppendMenuW(popup, MF_STRING, IDM_BLUNT_DOWNLOADS, L"Download manager...\tCtrl+J");
+  AppendMenuW(popup, MF_STRING, IDM_BLUNT_TREE, L"BluntTree: what takes up space...");
   AppendMenuW(popup, MF_STRING | (g_Transparent ? MF_CHECKED : 0), IDM_BLUNT_TRANSPARENT, L"Transparent window");
   AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
   AppendMenuW(popup, MF_STRING, IDM_BLUNT_UPDATE, L"Check for updates...");
   AppendMenuW(popup, MF_STRING | (g_AutoUpdate ? MF_CHECKED : 0), IDM_BLUNT_AUTO_UPDATE, L"Check for updates once a day");
+  AppendMenuW(popup, MF_STRING, IDM_BLUNT_SETTINGS, L"Settings...");
   TrackPopupMenu(popup, TPM_RIGHTALIGN | TPM_TOPALIGN, ptScreen.x, ptScreen.y, 0, g_Main, NULL);
   // the submenus are owned by main menu. So we remove them before destroying.
   for (int i = num; i != 0;)
@@ -4288,6 +4988,341 @@ static void ShowNewMenu(POINT ptScreen)
   AppendMenuW(popup, MF_STRING, IDM_BLUNT_NEW_TAB, L"Tab\tCtrl+T");
   TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_TOPALIGN, ptScreen.x, ptScreen.y, 0, g_Main, NULL);
   DestroyMenu(popup);
+}
+
+// ---------- view and size ----------
+
+static void View_ApplyIconSize()
+{
+  // large icons: 32 or 48 pixels
+  typedef HRESULT (WINAPI *Func_SHGetImageList)(int, REFIID, void **);
+  const Func_SHGetImageList f = (Func_SHGetImageList)(void *)(void (*)())
+      GetProcAddress(GetModuleHandleW(L"shell32.dll"), MAKEINTRESOURCEA(727));
+  // IID_IImageList
+  static const GUID k_IID = { 0x46EB5926, 0x582E, 0x4017, { 0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50 } };
+  void *list = NULL;
+  if (!f || FAILED(f(Set_Get(k_Set_IconSize) ? 2 : 0, k_IID, &list)) || !list)
+    return;
+  for (unsigned i = 0; i < kNumPanelsMax; i++)
+  {
+    const HWND lv = g_App.Panels[i]._listView;
+    if (lv)
+    {
+      ListView_SetImageList(lv, (HIMAGELIST)list, LVSIL_NORMAL);
+      ListView_Arrange(lv, LVA_DEFAULT);
+    }
+  }
+}
+
+static void View_Refresh()
+{
+  for (unsigned i = 0; i < g_App.NumPanels; i++)
+    g_App.Panels[g_App.NumPanels == 1 ? g_App.LastFocusedPanel : i].RefreshListCtrl_SaveFocused(true);
+}
+
+static void View_ApplyZoom()
+{
+  // other windows can still use old fonts. So we don't delete these fonts
+  g_Font = NULL;
+  CreateFonts();
+  for (unsigned i = 0; i < kNumPanelsMax; i++)
+  {
+    const HWND lv = g_App.Panels[i]._listView;
+    if (lv)
+      ThemeListView(lv);
+  }
+  SendMessageW(g_AddrEdit, WM_SETFONT, (WPARAM)g_Font, TRUE);
+  SendMessageW(g_SearchEdit, WM_SETFONT, (WPARAM)g_Font, TRUE);
+  RECT rc;
+  GetClientRect(g_Main, &rc);
+  SendMessageW(g_Main, WM_SIZE, IsZoomed(g_Main) ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+  Chrome_Invalidate();
+}
+
+void Set_OnChanged(unsigned id)
+{
+  switch (id)
+  {
+    case k_Set_Transparent: case k_Set_Glass: ApplyTransparencyAll(); break;
+    case k_Set_Accent:
+      Set_ApplyAccent();
+      View_Refresh();
+      break;
+    case k_Set_Zoom: View_ApplyZoom(); break;
+    case k_Set_IconSize: View_ApplyIconSize(); break;
+    case k_Set_ShowHidden: case k_Set_SizeUnits: case k_Set_Clock24: case k_Set_NewestFirst: case k_Set_NewestMark: case k_Set_TagDots:
+      View_Refresh();
+      break;
+    case k_Set_AppIcon: AppIcon_Apply(true); break;
+    case k_Set_DlMax: case k_Set_DlConns: case k_Set_DlLimit: case k_Set_DlSlow: Down_ApplySettings(); break;
+  }
+  Side_Refresh();
+}
+
+static const int k_Zooms[] = { 90, 100, 110, 125, 150 };
+
+static void ShowViewMenu(POINT ptScreen)
+{
+  const HMENU popup = CreatePopupMenu(), sort = CreatePopupMenu(), zoom = CreatePopupMenu();
+  const UInt32 mode = g_App.GetListViewMode();
+  const bool big = (Set_Get(k_Set_IconSize) != 0);
+  AppendMenuW(popup, MF_STRING | (mode == 3 ? MF_CHECKED : 0), 1, L"Details\tCtrl+4");
+  AppendMenuW(popup, MF_STRING | (mode == 2 ? MF_CHECKED : 0), 2, L"List\tCtrl+3");
+  AppendMenuW(popup, MF_STRING | (mode == 1 ? MF_CHECKED : 0), 3, L"Small icons\tCtrl+2");
+  AppendMenuW(popup, MF_STRING | (mode == 0 && !big ? MF_CHECKED : 0), 4, L"Large icons\tCtrl+1");
+  AppendMenuW(popup, MF_STRING | (mode == 0 && big ? MF_CHECKED : 0), 5, L"Extra large icons");
+  AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
+  static const struct { PROPID Id; const wchar_t *Name; } k_Sort[] =
+  {
+    { kpidName, L"Name" }, { kpidMTime, L"Date modified" }, { kpidCTime, L"Date added" }, { kpidExtension, L"Type" }, { kpidSize, L"Size" }
+  };
+  const PROPID cur = g_App.GetFocusedPanel().GetSortID();
+  for (unsigned i = 0; i < Z7_ARRAY_SIZE(k_Sort); i++)
+    AppendMenuW(sort, MF_STRING | (cur == k_Sort[i].Id ? MF_CHECKED : 0), 20 + i, k_Sort[i].Name);
+  AppendMenuW(popup, MF_POPUP, (UINT_PTR)sort, L"Sort by");
+  for (unsigned i = 0; i < Z7_ARRAY_SIZE(k_Zooms); i++)
+  {
+    wchar_t s[16];
+    swprintf_s(s, L"%d%%", k_Zooms[i]);
+    AppendMenuW(zoom, MF_STRING | (Set_Get(k_Set_Zoom) == k_Zooms[i] ? MF_CHECKED : 0), 40 + i, s);
+  }
+  AppendMenuW(popup, MF_POPUP, (UINT_PTR)zoom, L"Size of text and buttons");
+  AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(popup, MF_STRING | (Set_Get(k_Set_SizeUnits) ? MF_CHECKED : 0), 10, L"Show sizes as KB, MB and GB");
+  AppendMenuW(popup, MF_STRING | (Set_Get(k_Set_NewestFirst) ? MF_CHECKED : 0), 11, L"Newest files first in Downloads");
+  AppendMenuW(popup, MF_STRING | (Set_Get(k_Set_Clock24) ? MF_CHECKED : 0), 14, L"24-hour clock");
+  AppendMenuW(popup, MF_STRING | (g_ShowHidden ? MF_CHECKED : 0), 12, L"Show hidden files\tCtrl+H");
+  AppendMenuW(popup, MF_STRING | (g_App.NumPanels > 1 ? MF_CHECKED : 0), 13, L"Two panels\tF9");
+  const unsigned id = (unsigned)TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY, ptScreen.x, ptScreen.y, 0, g_Main, NULL);
+  DestroyMenu(popup); // it destroys submenus also
+  if (id >= 1 && id <= 5)
+  {
+    static const Byte k_Modes[] = { 3, 2, 1, 0, 0 };
+    if (id >= 4)
+    {
+      Set_Put(k_Set_IconSize, id == 5);
+      View_ApplyIconSize();
+    }
+    g_App.SetListViewMode(k_Modes[id - 1]);
+  }
+  else if (id == 10 || id == 11 || id == 14)
+  {
+    const unsigned k = (id == 10) ? k_Set_SizeUnits : (id == 11) ? k_Set_NewestFirst : k_Set_Clock24;
+    Set_Put(k, !Set_Get(k));
+    Set_OnChanged(k);
+  }
+  else if (id == 12) Chrome_OnCommand(IDM_BLUNT_SHOW_HIDDEN);
+  else if (id == 13) PostMessageW(g_Main, WM_COMMAND, IDM_VIEW_TWO_PANELS, 0);
+  else if (id >= 20 && id < 20 + Z7_ARRAY_SIZE(k_Sort))
+    g_App.GetFocusedPanel().SortItemsWithPropID(k_Sort[id - 20].Id);
+  else if (id >= 40 && id < 40 + Z7_ARRAY_SIZE(k_Zooms))
+  {
+    Set_Put(k_Set_Zoom, k_Zooms[id - 40]);
+    Set_OnChanged(k_Set_Zoom);
+  }
+}
+
+
+// ---------- tags ----------
+
+static bool AskText(const wchar_t *title, const wchar_t *label, UString &value)
+{
+  CComboDialog dlg;
+  dlg.Title = title;
+  dlg.Static = label;
+  dlg.Value = value;
+  if (dlg.Create(g_Main) != IDOK)
+    return false;
+  value = dlg.Value;
+  value.Trim();
+  return !value.IsEmpty();
+}
+
+static void Tags_ShowError()
+{
+  Msg(g_Main, L"The tags could not be saved.", MB_ICONERROR);
+}
+
+static void Tags_AfterChange()
+{
+  Side_Refresh();
+  for (unsigned i = 0; i < kNumPanelsMax; i++)
+    if (g_App.Panels[i]._listView)
+      g_App.Panels[i]._listView.InvalidateRect(NULL, true);
+}
+
+// it returns id of new tag, or 0
+static UInt32 Tag_New()
+{
+  UString name;
+  if (!AskText(L"New tag", L"Name of the tag:", name))
+    return 0;
+  const unsigned num = Tags_Get().Size();
+  if (!Tags_Add(name, k_Tag_Colors[num % 7]))
+  {
+    Tags_ShowError();
+    return 0;
+  }
+  Tags_AfterChange();
+  return Tags_Get().Back().Id;
+}
+
+static void Tag_Menu(UInt32 tagId, POINT pt)
+{
+  const int index = Tags_Find(tagId);
+  if (index < 0)
+    return;
+  const CTag tag = Tags_Get()[(unsigned)index];
+  const HMENU popup = CreatePopupMenu(), colors = CreatePopupMenu();
+  for (unsigned i = 0; i < 7; i++)
+    AppendMenuW(colors, MF_STRING | (tag.Color == k_Tag_Colors[i] ? MF_CHECKED : 0), 10 + i, k_Tag_ColorNames[i]);
+  AppendMenuW(popup, MF_STRING, 1, L"Show tagged files");
+  AppendMenuW(popup, MF_STRING, 2, L"Rename...");
+  AppendMenuW(popup, MF_POPUP, (UINT_PTR)colors, L"Color");
+  AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(popup, MF_STRING, 3, L"Delete this tag");
+  const unsigned id = (unsigned)TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, g_Main, NULL);
+  DestroyMenu(popup);
+  bool ok = true;
+  if (id == 1)
+    Find_ShowTag(tagId);
+  else if (id == 2)
+  {
+    UString name = tag.Name;
+    if (!AskText(L"Rename tag", L"Name of the tag:", name))
+      return;
+    ok = Tags_Rename(tagId, name);
+  }
+  else if (id == 3)
+  {
+    UString m (L"Delete the tag \"");
+    m += tag.Name;
+    m += L"\"?\nYour files are not deleted or changed.";
+    if (Msg(g_Main, m, MB_ICONQUESTION | MB_YESNO) != IDYES)
+      return;
+    ok = Tags_Delete(tagId);
+  }
+  else if (id >= 10 && id < 17)
+    ok = Tags_SetColor(tagId, k_Tag_Colors[id - 10]);
+  else
+    return;
+  if (!ok)
+    Tags_ShowError();
+  Tags_AfterChange();
+}
+
+bool Tags_IsEnabledFor(const CPanel *panel)
+{
+  return Set_Get(k_Set_TagDots) && panel->IsFSFolder();
+}
+
+static bool IsDownloadsFolder(const UString &path)
+{
+  static UString s_Path;
+  static bool s_Loaded = false;
+  if (!s_Loaded)
+  {
+    s_Path = GetDownloadsFolder();
+    s_Loaded = true;
+  }
+  if (!s_Path.IsEmpty() && ArePathsEqual(path, s_Path))
+    return true;
+  const UString dir = Down_GetFolder();
+  return !dir.IsEmpty() && ArePathsEqual(path, dir);
+}
+
+bool IsNewestFirstFolder(const UString &path) { return Set_Get(k_Set_NewestFirst) && IsDownloadsFolder(path); }
+bool IsDownloadsMarked(const UString &path) { return Set_Get(k_Set_NewestMark) && IsDownloadsFolder(path); }
+bool IsSizeWithUnits() { return Set_Get(k_Set_SizeUnits) != 0; }
+
+void SizeToText(UInt64 size, wchar_t *s)
+{
+  lstrcpynW(s, FormatSize(size), 31);
+}
+
+static COLORREF MixColors(COLORREF a, COLORREF b, int percents)
+{
+  #define BLUNT_MIX(f) (BYTE)((f(a) * percents + f(b) * (100 - percents)) / 100)
+  return RGB(BLUNT_MIX(GetRValue), BLUNT_MIX(GetGValue), BLUNT_MIX(GetBValue));
+}
+
+void GetNewestColors(COLORREF &text, COLORREF &back)
+{
+  text = RGB(255, 255, 255);
+  back = MixColors(k_Clr_Accent, k_Clr_Content, 20);
+}
+
+void DrawItemMarks(HWND listView, HDC dc, int index, const UString &path, bool newest)
+{
+  COLORREF colors[7];
+  const unsigned num = path.IsEmpty() ? 0 : Tags_GetColors(path, colors, 7);
+  if (num == 0 && !newest)
+    return;
+  const bool report = (GetWindowLongPtrW(listView, GWL_STYLE) & LVS_TYPEMASK) == LVS_REPORT;
+  RECT r;
+  if (!ListView_GetItemRect(listView, index, &r, report ? LVIR_LABEL : LVIR_ICON))
+    return;
+  int x = r.right - S(4);
+  const int cy = report ? (r.top + r.bottom) / 2 : r.top + S(8);
+  if (newest)
+  {
+    const wchar_t * const text = L"NEWEST";
+    const int w = TextWidth(dc, g_FontSmall, text) + S(12);
+    const RECT rn = MakeRect(x - w, cy - S(8), w, S(16));
+    RoundR(dc, rn, S(8), k_Clr_Accent, k_Clr_Accent);
+    Text(dc, g_FontSmall, RGB(0, 0, 0), rn, text, DT_CENTER | DT_VCENTER);
+    x -= w + S(4);
+  }
+  const HGDIOBJ oldB = SelectObject(dc, GetStockObject(DC_BRUSH));
+  const HGDIOBJ oldP = SelectObject(dc, GetStockObject(DC_PEN));
+  SetDCPenColor(dc, RGB(20, 20, 20));
+  for (unsigned i = num; i != 0;)
+  {
+    SetDCBrushColor(dc, colors[--i]);
+    const int d = S(10);
+    Ellipse(dc, x - d, cy - d / 2, x, cy - d / 2 + d);
+    x -= d - S(3);
+  }
+  SelectObject(dc, oldB);
+  SelectObject(dc, oldP);
+}
+
+void Tags_OnRenamed(const UString &from, const UString &to)
+{
+  UStringVector a, b;
+  a.Add(from);
+  b.Add(to);
+  Tags_SetMoved(a, b);
+}
+
+
+// ---------- eject ----------
+
+static HRESULT Shell_GetPathMenu(const UString &pathSpec, CMyComPtr<IContextMenu> &ctx);
+static HRESULT Shell_Invoke(IContextMenu *ctx, const char *verb, const wchar_t *verbW, const UString &dir, const POINT *pt);
+
+static void Drive_Eject(const UString &root)
+{
+  // the system can't eject the drive, if its folder is open
+  for (unsigned i = 0; i < g_App.NumPanels; i++)
+  {
+    CPanel &panel = g_App.Panels[g_App.NumPanels == 1 ? g_App.LastFocusedPanel : i];
+    if (panel._currentFolderPrefix.IsPrefixedBy_NoCase(root))
+      panel.BindToPathAndRefresh(HomePath());
+  }
+  SetCurrentDirectoryW(Env_Get(L"SystemRoot"));
+  CMyComPtr<IContextMenu> ctx;
+  HRESULT res = E_FAIL;
+  if (Shell_GetPathMenu(root, ctx) == S_OK && ctx)
+  {
+    const HMENU menu = CreatePopupMenu();
+    if (SUCCEEDED(ctx->QueryContextMenu(menu, 0, 1, 0x6FFF, CMF_NORMAL)))
+      res = Shell_Invoke(ctx, "eject", L"eject", UString(), NULL);
+    DestroyMenu(menu);
+  }
+  if (FAILED(res))
+    Msg(g_Main, L"This drive can not be ejected now. Close the programs that use it, and try again.", MB_ICONWARNING);
+  Drives_Start();
 }
 
 static void Terminal_Open(const UString &dir)
@@ -4322,8 +5357,6 @@ static void ScanSelectedNow()
   Center_Show(true);
 }
 
-static void Tab_OpenPath(const UString &path);
-
 bool Chrome_OnCommand(unsigned id)
 {
   switch (id)
@@ -4344,6 +5377,14 @@ bool Chrome_OnCommand(unsigned id)
     case IDM_BLUNT_STATUS_CENTER: Center_Show(!g_Center_Visible); return true;
     case IDM_BLUNT_HISTORY: Hist_Show(); return true;
     case IDM_BLUNT_PIN: Pin_Current(); return true;
+    case IDM_BLUNT_DOWNLOADS: Down_Show(); return true;
+    case IDM_BLUNT_SETTINGS: SettingsWnd_Show(); return true;
+    case IDM_BLUNT_TREE:
+    {
+      CPanel &panel = g_App.GetFocusedPanel();
+      Tree_Show(panel.IsFSFolder() ? panel.GetFsPath() : UString());
+      return true;
+    }
     case IDM_BLUNT_SCAN_TOGGLE:
       g_ScanEnabled = !g_ScanEnabled;
       Settings_Save();
@@ -4395,9 +5436,7 @@ bool Chrome_OnCommand(unsigned id)
     case IDM_BLUNT_TRANSPARENT:
       g_Transparent = !g_Transparent;
       Settings_Save();
-      ApplyTransparency(g_Main, g_Transparent);
-      if (g_Center)
-        ApplyTransparency(g_Center, g_Transparent);
+      ApplyTransparencyAll();
       return true;
   }
   return false;
@@ -4417,7 +5456,8 @@ static void OnClick(HWND hwnd, int kind, int index, const RECT &hitRect)
       g_App.RefreshView();
       Drives_Start();
       Import_Start();
-      Chrome_Invalidate();
+      Cloud_Load();
+      Side_Refresh();
       break;
     case k_Hit_Addr: FocusAddressBar(); break;
     case k_Hit_Crumb:
@@ -4451,11 +5491,27 @@ static void OnClick(HWND hwnd, int kind, int index, const RECT &hitRect)
       if (item.Kind == k_Side_Recycle)
         ShellExecuteW(hwnd, L"open", L"shell:RecycleBinFolder", NULL, NULL, SW_SHOWNORMAL);
       else if (item.Kind == k_Side_Settings)
-        OptionsDialog(hwnd, g_hInstance);
+        SettingsWnd_Show();
+      else if (item.Kind == k_Side_Tool)
+        Chrome_OnCommand(item.Id == 0 ? IDM_BLUNT_DOWNLOADS : IDM_BLUNT_TREE);
+      else if (item.Kind == k_Side_Tag)
+        Find_ShowTag(item.Id);
       else
         NavigateTo(item.Path);
       break;
     }
+    case k_Hit_SideHead:
+      if ((unsigned)index < g_Side.Size())
+        Side_ToggleSection(g_Side[(unsigned)index].Section);
+      break;
+    case k_Hit_SideAddTag: Tag_New(); break;
+    case k_Hit_SideEject:
+      if ((unsigned)index < g_Side.Size())
+      {
+        const UString path = g_Side[(unsigned)index].Path;
+        Drive_Eject(path);
+      }
+      break;
     case k_Hit_Cmd:
     {
       if (index == 1000)
@@ -4475,6 +5531,15 @@ static void OnClick(HWND hwnd, int kind, int index, const RECT &hitRect)
           pt.y = hitRect.bottom + S(2);
           ClientToScreen(hwnd, &pt);
           ShowNewMenu(pt);
+          break;
+        }
+        case k_Cmd_View:
+        {
+          POINT pt;
+          pt.x = hitRect.left;
+          pt.y = hitRect.bottom + S(2);
+          ClientToScreen(hwnd, &pt);
+          ShowViewMenu(pt);
           break;
         }
         case k_Cmd_Cut: g_App.EditCut(); break;
@@ -4517,11 +5582,16 @@ enum
   k_Ctx_Unpin,
   k_Ctx_ShowHidden,
   k_Ctx_Terminal,
+  k_Ctx_Tree,
+  k_Ctx_TagNew,
+  k_Ctx_Torrent,
+  k_Ctx_TagFirst = 0x7080, // + index of tag
+  k_Ctx_TagLast = 0x70FF,
   k_Ctx_Cmd = 0x7100,  // + WM_COMMAND id
   k_Ctx_CmdLast = 0x7FFF
 };
 
-static void Tab_OpenPath(const UString &path)
+void Tab_OpenPath(const UString &path)
 {
   CTab &tab = g_Tabs.AddNew();
   tab.Path = path;
@@ -4533,7 +5603,7 @@ static void Tab_OpenPath(const UString &path)
 
 void OnMiddleClick(CPanel *panel, unsigned realIndex)
 {
-  if (realIndex == kParentIndex || !panel->IsItem_Folder(realIndex)
+  if (!Set_Get(k_Set_MiddleClick) || realIndex == kParentIndex || !panel->IsItem_Folder(realIndex)
       || (!panel->IsFSFolder() && !panel->IsFSDrivesFolder()))
     return;
   const UString path = panel->GetItemFullPath(realIndex);
@@ -4920,10 +5990,15 @@ static void ShowMenu_Items(CPanel *panel, const CRecordVector<UInt32> &indices, 
   if (oneDir)
   {
     Menu_Add(menu, pos, k_Ctx_OpenTab, L"Open in new &tab");
-    Menu_Add(menu, pos, k_Ctx_Terminal, L"Open terminal here");
+    if (Set_Get(k_Set_CtxTerminal))
+      Menu_Add(menu, pos, k_Ctx_Terminal, L"Open terminal here");
+    Menu_Add(menu, pos, k_Ctx_Tree, L"Show what takes up space");
   }
+  const bool isTorrent = (!isDir && paths.Size() == 1 && Dl_IsLink(paths[0]));
+  if (isTorrent)
+    Menu_Add(menu, pos, k_Ctx_Torrent, L"Download this torrent");
   Menu_Sep(menu, pos);
-  if (allArcs)
+  if (allArcs && Set_Get(k_Set_CtxExtract))
   {
     Menu_Add(menu, pos, k_Ctx_Extract, L"E&xtract...");
     Menu_Add(menu, pos, k_Ctx_ExtractHere, L"Extract here");
@@ -4946,8 +6021,9 @@ static void ShowMenu_Items(CPanel *panel, const CRecordVector<UInt32> &indices, 
     if (arcName.IsEmpty())
       arcName = L"Archive";
   }
-  Menu_Add(menu, pos, k_Ctx_Compress, L"Compress...");
+  if (Set_Get(k_Set_CtxCompress))
   {
+    Menu_Add(menu, pos, k_Ctx_Compress, L"Compress...");
     UString t (L"Compress to \"");
     UString n = arcName;
     n.Replace(UString(L"&"), UString(L"&&"));
@@ -4956,10 +6032,32 @@ static void ShowMenu_Items(CPanel *panel, const CRecordVector<UInt32> &indices, 
     Menu_Add(menu, pos, k_Ctx_CompressFast, t);
   }
   Menu_Sep(menu, pos);
-  Menu_Add(menu, pos, k_Ctx_CopyTo, L"Copy to...\tF5");
-  Menu_Add(menu, pos, k_Ctx_MoveTo, L"Move to...\tF6");
-  Menu_Add(menu, pos, k_Ctx_CopyPath, L"Copy as path");
-  Menu_Add(menu, pos, k_Ctx_Scan, L"Scan with your antivirus");
+  if (Set_Get(k_Set_CtxCopyMove))
+  {
+    Menu_Add(menu, pos, k_Ctx_CopyTo, L"Copy to...\tF5");
+    Menu_Add(menu, pos, k_Ctx_MoveTo, L"Move to...\tF6");
+  }
+  if (Set_Get(k_Set_CtxCopyPath))
+    Menu_Add(menu, pos, k_Ctx_CopyPath, L"Copy as path");
+  if (Set_Get(k_Set_CtxScan))
+    Menu_Add(menu, pos, k_Ctx_Scan, L"Scan with your antivirus");
+  CRecordVector<UInt32> tagIds;
+  if (Set_Get(k_Set_CtxTags))
+  {
+    Tags_Refresh();
+    const HMENU tagMenu = CreatePopupMenu();
+    const CObjectVector<CTag> &tags = Tags_Get();
+    for (unsigned i = 0; i < tags.Size() && i < 100; i++)
+    {
+      tagIds.Add(tags[i].Id);
+      UString n = tags[i].Name;
+      n.Replace(UString(L"&"), UString(L"&&"));
+      AppendMenuW(tagMenu, MF_STRING | (Tags_HaveAll(tags[i].Id, paths) ? MF_CHECKED : 0), k_Ctx_TagFirst + i, n);
+    }
+    AppendMenuW(tagMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(tagMenu, MF_STRING, k_Ctx_TagNew, L"New tag...");
+    InsertMenuW(menu, pos++, MF_BYPOSITION | MF_POPUP, (UINT_PTR)tagMenu, L"Tags");
+  }
   Menu_Sep(menu, pos);
   Menu_CleanSeps(menu);
 
@@ -4975,6 +6073,19 @@ static void ShowMenu_Items(CPanel *panel, const CRecordVector<UInt32> &indices, 
       break;
     case k_Ctx_OpenTab: Tab_OpenPath(paths[0]); break;
     case k_Ctx_Terminal: Terminal_Open(paths[0]); break;
+    case k_Ctx_Tree: Tree_Show(paths[0]); break;
+    case k_Ctx_Torrent: Down_AddLink(paths[0]); break;
+    case k_Ctx_TagNew:
+    {
+      const UInt32 tagId = Tag_New();
+      if (tagId != 0)
+      {
+        if (!Tags_Set(tagId, paths, true))
+          Tags_ShowError();
+        Tags_AfterChange();
+      }
+      break;
+    }
     case k_Ctx_Compress: panel->AddToArchive(); break;
     case k_Ctx_CompressFast:
     {
@@ -5019,6 +6130,13 @@ static void ShowMenu_Items(CPanel *panel, const CRecordVector<UInt32> &indices, 
       break;
     }
     default:
+      if (id >= k_Ctx_TagFirst && id - k_Ctx_TagFirst < tagIds.Size())
+      {
+        const UInt32 tagId = tagIds[id - k_Ctx_TagFirst];
+        if (!Tags_Set(tagId, paths, !Tags_HaveAll(tagId, paths)))
+          Tags_ShowError();
+        Tags_AfterChange();
+      }
       if (ctx && id <= k_Ctx_ShellLast)
       {
         const UINT offset = id - k_Ctx_ShellFirst;
@@ -5220,7 +6338,7 @@ static void OnRightClick(HWND hwnd, int kind, int index, POINT ptScreen)
   }
   POINT ptClient = ptScreen;
   ScreenToClient(hwnd, &ptClient);
-  if (ptClient.x >= S(k_Side_W) || ptClient.y < S(k_Cap_H + k_TabBar_H + k_Nav_H))
+  if (ptClient.x >= S(g_SideW) || ptClient.y < S(k_Cap_H + k_TabBar_H + k_Nav_H))
   {
     DestroyMenu(popup);
     return;
@@ -5246,12 +6364,85 @@ static void OnRightClick(HWND hwnd, int kind, int index, POINT ptScreen)
     return;
   }
 
+  if (isItem && item.Kind == k_Side_Tag)
+  {
+    DestroyMenu(popup);
+    Tag_Menu(item.Id, ptScreen);
+    return;
+  }
+  if (isItem && item.Kind == k_Side_Network)
+  {
+    AppendMenuW(popup, MF_STRING, 1, L"Open");
+    AppendMenuW(popup, MF_STRING, 2, L"Open in File Explorer");
+    AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(popup, MF_STRING, 3, L"Map network drive...");
+    AppendMenuW(popup, MF_STRING, 4, L"Disconnect network drive...");
+    const int cmd = (int)TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY, ptScreen.x, ptScreen.y, 0, hwnd, NULL);
+    DestroyMenu(popup);
+    if (cmd == 1)
+      NavigateTo(item.Path);
+    else if (cmd == 2)
+      ShellExecuteW(hwnd, L"open", L"explorer.exe", L"shell:NetworkPlacesFolder", NULL, SW_SHOWNORMAL);
+    else if (cmd == 3)
+      WNetConnectionDialog(hwnd, RESOURCETYPE_DISK);
+    else if (cmd == 4)
+      WNetDisconnectDialog(hwnd, RESOURCETYPE_DISK);
+    if (cmd >= 3)
+      Drives_Start();
+    return;
+  }
+  if (isItem && (item.Kind == k_Side_Tool || item.Kind == k_Side_Settings))
+  {
+    DestroyMenu(popup);
+    return;
+  }
+  if (kind == k_Hit_SideHead && (unsigned)index < g_Side.Size())
+  {
+    const CSideItem head = g_Side[(unsigned)index];
+    const int set =
+        head.Section == L'R' ? k_Set_SideRecent : head.Section == L'C' ? k_Set_SideCloud :
+        head.Section == L'N' ? k_Set_SideNetwork : head.Section == L'T' ? k_Set_SideTags : -1;
+    AppendMenuW(popup, MF_STRING, 1, head.Collapsed ? L"Open this section" : L"Close this section");
+    if (head.Section == L'T')
+      AppendMenuW(popup, MF_STRING, 3, L"New tag...");
+    if (set >= 0)
+      AppendMenuW(popup, MF_STRING, 2, L"Hide this section");
+    if (head.Section == L'P')
+    {
+      AppendMenuW(popup, MF_STRING, 4, L"Pin current folder");
+      AppendMenuW(popup, MF_STRING, 5, L"Refresh pins from File Explorer");
+      if (!g_HiddenPins.IsEmpty())
+        AppendMenuW(popup, MF_STRING, 6, L"Show removed pins again");
+    }
+    const int cmd = (int)TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY, ptScreen.x, ptScreen.y, 0, hwnd, NULL);
+    DestroyMenu(popup);
+    if (cmd == 1)
+      Side_ToggleSection(head.Section);
+    else if (cmd == 2)
+    {
+      Set_Put((unsigned)set, 0);
+      Side_Refresh();
+      Msg(hwnd, L"The section is hidden. You can show it again in Settings > Appearance.", MB_ICONINFORMATION);
+    }
+    else if (cmd == 3) Tag_New();
+    else if (cmd == 4) Pin_Current();
+    else if (cmd == 5) Import_Start();
+    else if (cmd == 6)
+    {
+      g_HiddenPins.Clear();
+      Settings_Save();
+      Side_Refresh();
+    }
+    return;
+  }
+
   CMyComPtr<IContextMenu> ctx;
   unsigned pos = 0;
   const bool isFolder = isItem && (item.Kind == k_Side_Link || item.Kind == k_Side_Drive) && !IsHomePath(item.Path);
+  const bool isSlow = isItem && item.Path.IsPrefixedBy(L"\\\\"); // Linux or network
   if (isFolder)
   {
-    if (Shell_GetPathMenu(item.Path, ctx) != S_OK || !ctx || !Shell_Query(ctx, popup, CMF_NORMAL))
+    if (isSlow || Shell_GetPathMenu(item.Path, ctx) != S_OK || !ctx || !Shell_Query(ctx, popup, CMF_NORMAL))
       ctx.Release();
     if (ctx)
     {
@@ -5263,6 +6454,7 @@ static void OnRightClick(HWND hwnd, int kind, int index, POINT ptScreen)
     }
     Menu_Add(popup, pos, k_Ctx_Open, L"&Open");
     Menu_Add(popup, pos, k_Ctx_OpenTab, L"Open in new &tab");
+    Menu_Add(popup, pos, k_Ctx_Tree, L"Show what takes up space");
     if (item.UserPin || item.Imported)
       Menu_Add(popup, pos, k_Ctx_Unpin, L"Remove from sidebar");
     Menu_Sep(popup, pos);
@@ -5281,6 +6473,7 @@ static void OnRightClick(HWND hwnd, int kind, int index, POINT ptScreen)
     case 0: break;
     case k_Ctx_Open: NavigateTo(item.Path); break;
     case k_Ctx_OpenTab: Tab_OpenPath(item.Path); break;
+    case k_Ctx_Tree: Tree_Show(item.Path); break;
     case k_Ctx_Pin: Pin_Current(); break;
     case k_Ctx_Refresh: Import_Start(); break;
     case k_Ctx_Unpin:
@@ -5391,7 +6584,7 @@ void Chrome_GetPanelsRect(HWND mainWindow, RECT &rect)
 {
   CreateFonts();
   GetClientRect(mainWindow, &rect);
-  rect.left += S(k_Side_W);
+  rect.left += S(g_SideW);
   rect.top += S(k_Cap_H + k_TabBar_H + k_Nav_H + k_Cmd_H);
   rect.bottom -= S(k_Status_H);
   if (rect.right < rect.left) rect.right = rect.left;
@@ -5406,10 +6599,14 @@ void Chrome_Invalidate()
 
 void Chrome_Create(HWND mainWindow)
 {
-  CreateFonts();
   g_Main = mainWindow;
-  ApplyDarkTitleBar(mainWindow);
   Settings_Load();
+  g_Font = NULL; // the size of fonts depends from settings
+  CreateFonts();
+  ApplyDarkTitleBar(mainWindow);
+  AppIcon_Apply(false);
+  Tags_Init(GetAppDataPath(L"tags.txt"));
+  Cloud_Load();
   if (g_Transparent)
     ApplyTransparency(mainWindow, true);
   Side_Build();
@@ -5460,6 +6657,8 @@ void Chrome_Destroy()
   if (!g_Main)
     return;
   Session_Save();
+  ShowWindow(g_Main, SW_HIDE); // the download engine needs some time to save its state
+  Down_Shutdown();
   if (g_FindWnd)
     DestroyWindow(g_FindWnd);
   KillTimer(g_Main, k_Timer_Search);
@@ -5501,7 +6700,7 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
       pt.x = GET_X_LPARAM(lParam);
       pt.y = GET_Y_LPARAM(lParam);
       ScreenToClient(hwnd, &pt);
-      if (pt.x < 0 || pt.x >= S(k_Side_W) || g_Side_ScrollMax == 0)
+      if (pt.x < 0 || pt.x >= S(g_SideW) || g_Side_ScrollMax == 0)
         return false;
       int v = g_Side_Scroll - GET_WHEEL_DELTA_WPARAM(wParam) * S(64) / WHEEL_DELTA;
       if (v > g_Side_ScrollMax) v = g_Side_ScrollMax;
@@ -5513,6 +6712,15 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
       }
       return true;
     }
+
+    case WM_CLOSE:
+      return !Down_CanClose(); // the user can cancel it
+
+    case WM_ACTIVATE:
+      // another window of the program could change the tags
+      if (LOWORD(wParam) != WA_INACTIVE && Tags_Refresh())
+        Tags_AfterChange();
+      return false;
 
     case WM_NCHITTEST:
       result = Caption_HitTest(hwnd, lParam);
@@ -5572,7 +6780,7 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
       ScreenToClient(hwnd, &pt);
       RECT r;
       Chrome_GetPanelsRect(hwnd, r);
-      const bool splitter = (g_App.NumPanels > 1 && PtInRect(&r, pt));
+      const bool splitter = Side_IsBorder(pt) || (g_App.NumPanels > 1 && PtInRect(&r, pt));
       SetCursor(LoadCursor(NULL, splitter ? IDC_SIZEWE : IDC_ARROW));
       result = TRUE;
       return true;
@@ -5618,6 +6826,11 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
       POINT pt;
       pt.x = GET_X_LPARAM(lParam);
       pt.y = GET_Y_LPARAM(lParam);
+      if (g_Side_Resizing)
+      {
+        Side_SetWidth(hwnd, MulDiv(pt.x, 96, g_Dpi));
+        return true;
+      }
       int kind, index;
       FindHit(g_Hits, pt, kind, index);
       if (kind == k_Hit_Addr || kind == k_Hit_SearchBox)
@@ -5657,6 +6870,13 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
       POINT pt;
       pt.x = GET_X_LPARAM(lParam);
       pt.y = GET_Y_LPARAM(lParam);
+      if (message == WM_LBUTTONDOWN && Side_IsBorder(pt))
+      {
+        g_Side_Resizing = true;
+        SetCapture(hwnd);
+        Chrome_Invalidate();
+        return true;
+      }
       RECT r;
       Chrome_GetPanelsRect(hwnd, r);
       if (PtInRect(&r, pt))
@@ -5681,9 +6901,7 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
       {
         if (kind == k_Hit_Tab || kind == k_Hit_TabClose)
           Tab_Close((unsigned)index);
-        else if (kind == k_Hit_Side && (unsigned)index < g_Side.Size()
-            && g_Side[(unsigned)index].Kind != k_Side_Recycle
-            && g_Side[(unsigned)index].Kind != k_Side_Settings)
+        else if (kind == k_Hit_Side && (unsigned)index < g_Side.Size() && g_Side[(unsigned)index].IsFolder())
         {
           const UString path = g_Side[(unsigned)index].Path;
           Tab_OpenPath(path);
@@ -5698,8 +6916,34 @@ bool Chrome_WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, LRESU
       return true;
     }
 
+    case WM_CAPTURECHANGED:
+      if (g_Side_Resizing)
+      {
+        g_Side_Resizing = false;
+        Side_SaveWidth();
+        Chrome_Invalidate();
+      }
+      return false;
+
+    case WM_LBUTTONDBLCLK:
+    {
+      POINT pt;
+      pt.x = GET_X_LPARAM(lParam);
+      pt.y = GET_Y_LPARAM(lParam);
+      if (!Side_IsBorder(pt))
+        return false;
+      Side_SetWidth(hwnd, k_Side_W_Default);
+      Side_SaveWidth();
+      return true;
+    }
+
     case WM_LBUTTONUP:
     {
+      if (g_Side_Resizing)
+      {
+        ReleaseCapture();
+        return true;
+      }
       if (g_Cap_DownKind != k_Hit_None)
       {
         // the button of title bar works, if the mouse was pressed and released on same button

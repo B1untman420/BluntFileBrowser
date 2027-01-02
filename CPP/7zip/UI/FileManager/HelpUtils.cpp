@@ -29,6 +29,8 @@ void ShowHelpWindow(LPCSTR)
       L"F9\tOne or two panels\n"
       L"Del, Shift+Del\tRecycle Bin, delete permanently\n"
       L"Ctrl+H\tShow or hide hidden files\n"
+      L"Ctrl+J\tDownload manager\n"
+      L"Ctrl+1, 2, 3, 4\tLarge icons, small icons, list, details\n"
       L"Ctrl+R\tRefresh\n\n"
       L"Right-click files for Compress, Extract and Scan. "
       L"The \x22EF button at the top right has all other commands.",

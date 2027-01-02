@@ -32,6 +32,9 @@
 #define IDM_BLUNT_RESTORE_TABS  1019
 #define IDM_BLUNT_UPDATE        1020
 #define IDM_BLUNT_AUTO_UPDATE   1021
+#define IDM_BLUNT_DOWNLOADS     1022
+#define IDM_BLUNT_TREE          1023
+#define IDM_BLUNT_SETTINGS      1024
 
 class CPanel;
 
@@ -88,6 +91,16 @@ void Clip_Paste(CPanel *panel);
 // ---------- search ----------
 bool Search_DoesMatch(const UString &filter, const wchar_t *name);
 bool ShowHiddenFiles();
+
+// ---------- list of files ----------
+bool Tags_IsEnabledFor(const CPanel *panel);
+void Tags_OnRenamed(const UString &from, const UString &to);
+bool IsNewestFirstFolder(const UString &path);
+bool IsDownloadsMarked(const UString &path); // the newest file must be marked in that folder
+bool IsSizeWithUnits();
+void SizeToText(UInt64 size, wchar_t *s); // up to 31 characters
+void GetNewestColors(COLORREF &text, COLORREF &back);
+void DrawItemMarks(HWND listView, HDC dc, int index, const UString &path, bool newest);
 
 // ---------- tabs of previous session ----------
 // it returns the folder of selected tab, if the program was started without path

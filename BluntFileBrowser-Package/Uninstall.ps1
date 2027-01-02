@@ -1,6 +1,6 @@
 ﻿# Removes BluntFileBrowser (current user) and restores Windows File Explorer.
 $dst = Join-Path $env:LOCALAPPDATA 'Programs\BluntFileBrowser'
-Get-Process BluntFileBrowser, BzG, 7zG -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dst\*" } | Stop-Process -Force
+Get-Process BluntFileBrowser, BzG, 7zG, aria2c -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dst\*" } | Stop-Process -Force
 $cls = 'HKCU:\Software\Classes'
 foreach ($t in 'Directory', 'Drive') {
   Remove-Item -Path "$cls\$t\shell\BluntFileBrowser" -Recurse -Force -ErrorAction SilentlyContinue
@@ -36,14 +36,16 @@ Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BluntFile
 foreach ($lnk in (Join-Path ([Environment]::GetFolderPath('Desktop')) 'BluntFileBrowser.lnk'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'BluntFileBrowser.lnk')) {
   Remove-Item $lnk -Force -ErrorAction SilentlyContinue
 }
-# the list of recent operations
+# start with Windows
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'BluntFileBrowser' -Force -ErrorAction SilentlyContinue
+# the lists of recent operations and downloads. Downloaded files and your tags are kept
 $data = Join-Path $env:LOCALAPPDATA 'BluntFileBrowser'
-Remove-Item (Join-Path $data 'history.txt') -Force -ErrorAction SilentlyContinue
+foreach ($f in 'history.txt', 'downloads.txt', 'downloads.session', 'torrents.txt', 'dht.dat', 'dht6.dat', 'icon.ico') { Remove-Item (Join-Path $data $f) -Force -ErrorAction SilentlyContinue }
 if ((Test-Path $data) -and -not (Get-ChildItem $data -Force)) { Remove-Item $data -Force }
 if (Test-Path $dst) {
   # this script can be in that folder, so the folder is removed after the script exits
   Start-Process cmd.exe -ArgumentList "/c timeout /t 2 /nobreak >nul & rd /s /q `"$dst`"" -WindowStyle Hidden
 }
 Write-Host 'BluntFileBrowser was removed. Windows File Explorer is the file browser again.' -ForegroundColor Green
-Write-Host '(Your BluntFileBrowser settings are kept in the registry under HKCU\Software\BluntFileBrowser.)'
+Write-Host '(Your settings are kept in the registry under HKCU\Software\BluntFileBrowser, and your tags in %LOCALAPPDATA%\BluntFileBrowser.)'
 

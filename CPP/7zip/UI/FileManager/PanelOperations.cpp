@@ -12,6 +12,7 @@
 
 #include "ComboDialog.h"
 
+#include "BluntUI.h"
 #include "FSFolder.h"
 #include "FormatUtils.h"
 #include "LangUtils.h"
@@ -340,7 +341,11 @@ BOOL CPanel::OnEndLabelEdit(LV_DISPINFOW * lpnmh)
     // fixed in 9.26: we refresh list even after errors
     // (it's more safe, since error can be at different stages, so list can be incorrect).
     if (res == S_OK)
+    {
       _selectedState.FocusedName = prefix + newName;
+      if (IsFSFolder())
+        NBlunt::Tags_OnRenamed(GetFsPath() + prefix + oldName, GetFsPath() + prefix + newName);
+    }
     else
     {
       _selectedState.FocusedName = prefix + oldName;

@@ -1,20 +1,36 @@
 # Files changed from 7-Zip 26.07
 
-These files were added or changed for BluntFileBrowser between 2026-12-30 and 2027-01-01. All other files in `Asm`, `C`, `CPP` and `DOC` are as in 7-Zip 26.07.
+These files were added or changed for BluntFileBrowser between 2026-12-30 and 2027-01-02. All other files in `Asm`, `C`, `CPP` and `DOC` are as in 7-Zip 26.07.
 
 ## Added
 
 - `CPP/7zip/UI/FileManager/Blunt.ico`
 - `CPP/7zip/UI/FileManager/BluntDark.cpp`
 - `CPP/7zip/UI/FileManager/BluntDark.h`
+- `CPP/7zip/UI/FileManager/BluntDownWnd.cpp`
+- `CPP/7zip/UI/FileManager/BluntDownload.cpp`
+- `CPP/7zip/UI/FileManager/BluntDownload.h`
+- `CPP/7zip/UI/FileManager/BluntDraw.h`
 - `CPP/7zip/UI/FileManager/BluntExtract.cpp`
 - `CPP/7zip/UI/FileManager/BluntExtract.h`
 - `CPP/7zip/UI/FileManager/BluntFileBrowser.exe.manifest`
+- `CPP/7zip/UI/FileManager/BluntIcon1.ico`
+- `CPP/7zip/UI/FileManager/BluntIcon2.ico`
+- `CPP/7zip/UI/FileManager/BluntIcon3.ico`
+- `CPP/7zip/UI/FileManager/BluntIcon4.ico`
+- `CPP/7zip/UI/FileManager/BluntIcon5.ico`
+- `CPP/7zip/UI/FileManager/BluntIcon6.ico`
+- `CPP/7zip/UI/FileManager/BluntIcon7.ico`
 - `CPP/7zip/UI/FileManager/BluntLogo.ico`
 - `CPP/7zip/UI/FileManager/BluntScan.cpp`
 - `CPP/7zip/UI/FileManager/BluntScan.h`
+- `CPP/7zip/UI/FileManager/BluntSettings.cpp`
 - `CPP/7zip/UI/FileManager/BluntShell.cpp`
 - `CPP/7zip/UI/FileManager/BluntShell.h`
+- `CPP/7zip/UI/FileManager/BluntTags.cpp`
+- `CPP/7zip/UI/FileManager/BluntTags.h`
+- `CPP/7zip/UI/FileManager/BluntTime.h`
+- `CPP/7zip/UI/FileManager/BluntTree.cpp`
 - `CPP/7zip/UI/FileManager/BluntUI.cpp`
 - `CPP/7zip/UI/FileManager/BluntUI.h`
 - `CPP/7zip/UI/FileManager/BluntUpdate.cpp`
@@ -63,6 +79,7 @@ These files were added or changed for BluntFileBrowser between 2026-12-30 and 20
 - `CPP/7zip/UI/FileManager/MenuPage2.rc`
 - `CPP/7zip/UI/FileManager/MessagesDialog.rc`
 - `CPP/7zip/UI/FileManager/MyLoadMenu.cpp`
+- `CPP/7zip/UI/FileManager/OverwriteDialog.cpp`
 - `CPP/7zip/UI/FileManager/Panel.cpp`
 - `CPP/7zip/UI/FileManager/Panel.h`
 - `CPP/7zip/UI/FileManager/PanelCopy.cpp`
@@ -75,6 +92,7 @@ These files were added or changed for BluntFileBrowser between 2026-12-30 and 20
 - `CPP/7zip/UI/FileManager/PanelMenu.cpp`
 - `CPP/7zip/UI/FileManager/PanelOperations.cpp`
 - `CPP/7zip/UI/FileManager/PanelSelect.cpp`
+- `CPP/7zip/UI/FileManager/PanelSort.cpp`
 - `CPP/7zip/UI/FileManager/PanelSplitFile.cpp`
 - `CPP/7zip/UI/FileManager/ProgressDialog2.cpp`
 - `CPP/7zip/UI/FileManager/ProgressDialog2.h`

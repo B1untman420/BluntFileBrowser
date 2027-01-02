@@ -12,6 +12,7 @@
 #include "../../../Windows/Control/Static.h"
 
 #include "FormatUtils.h"
+#include "BluntTime.h"
 #include "LangUtils.h"
 #include "OverwriteDialog.h"
 
@@ -114,6 +115,7 @@ void COverwriteDialog::SetFileInfoControl(
       s += ": ";
       char t[64];
       ConvertUtcFileTimeToString(fileInfo.Time, t);
+      NBlunt::Time_FixText(t);
       s += t;
     }
     SetItemText(textID, s);

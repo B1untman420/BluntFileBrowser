@@ -453,6 +453,18 @@ public:
   unsigned _bluntNumHidden;
   UString _bluntFilter;
   UString _bluntFilterPath; // the folder where _bluntFilter was defined
+  // Downloads folder: new files are first
+  struct CBluntOrder
+  {
+    bool NewestFirst;
+    bool SavedAscending; // the order for other folders
+    PROPID SavedSortID;
+    int Newest;          // index of newest file, or -1
+    CBluntOrder(): NewestFirst(false), SavedAscending(true), SavedSortID(kpidName), Newest(-1) {}
+  };
+  CBluntOrder _bluntOrder;
+  void Blunt_FindNewest(UInt32 numItems);
+  bool Blunt_OnCustomDraw(LPNMLVCUSTOMDRAW cd, LRESULT &result);
   bool Blunt_IsHidden(unsigned index) const { return index < _bluntHidden.Size() && _bluntHidden[index]; }
   CSelectedState _selectedState;
 

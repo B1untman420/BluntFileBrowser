@@ -15,6 +15,7 @@
 
 #include "App.h"
 #include "BluntUI.h"
+#include "BluntTime.h"
 #include "Panel.h"
 #include "FormatUtils.h"
 
@@ -486,7 +487,10 @@ LRESULT CPanel::SetItemText(LVITEMW &item)
   {
     UInt64 v = 0;
     ConvertPropVariantToUInt64(prop, v);
-    ConvertSizeToString(v, text);
+    if (NBlunt::IsSizeWithUnits())
+      NBlunt::SizeToText(v, text);
+    else
+      ConvertSizeToString(v, text);
   }
   else if (prop.vt == VT_BSTR)
   {
@@ -507,6 +511,8 @@ LRESULT CPanel::SetItemText(LVITEMW &item)
   {
     char temp[64];
     ConvertPropertyToShortString2(temp, prop, propID, _timestampLevel);
+    if (prop.vt == VT_FILETIME)
+      NBlunt::Time_FixText(temp);
     unsigned i;
     const unsigned limit = (unsigned)item.cchTextMax - 1;
     for (i = 0; i < limit; i++)
@@ -677,7 +683,7 @@ bool CPanel::OnNotifyList(LPNMHDR header, LRESULT &result)
     {
       if (_mySelectMode || (_markDeletedItems && _thereAreDeletedItems))
         return OnCustomDraw((LPNMLVCUSTOMDRAW)header, result);
-      break;
+      return Blunt_OnCustomDraw((LPNMLVCUSTOMDRAW)header, result);
     }
     case LVN_BEGINDRAG:
     {
@@ -692,6 +698,36 @@ bool CPanel::OnNotifyList(LPNMHDR header, LRESULT &result)
       break;
     }
     // case LVN_BEGINRDRAG:
+  }
+  return false;
+}
+
+// BluntFileBrowser: color tags, and the mark of newest file in Downloads folder
+bool CPanel::Blunt_OnCustomDraw(LPNMLVCUSTOMDRAW cd, LRESULT &result)
+{
+  const bool tags = NBlunt::Tags_IsEnabledFor(this);
+  if (!tags && _bluntOrder.Newest < 0)
+    return false;
+  const unsigned realIndex = (unsigned)cd->nmcd.lItemlParam;
+  switch (cd->nmcd.dwDrawStage)
+  {
+    case CDDS_PREPAINT:
+      result = CDRF_NOTIFYITEMDRAW;
+      return true;
+    case CDDS_ITEMPREPAINT:
+      result = CDRF_NOTIFYPOSTPAINT;
+      if (realIndex != kParentIndex && (int)realIndex == _bluntOrder.Newest)
+        NBlunt::GetNewestColors(cd->clrText, cd->clrTextBk);
+      return true;
+    case CDDS_ITEMPOSTPAINT:
+      if (realIndex != kParentIndex && realIndex < _selectedStatusVector.Size())
+      {
+        const bool newest = ((int)realIndex == _bluntOrder.Newest);
+        NBlunt::DrawItemMarks(_listView, cd->nmcd.hdc, (int)cd->nmcd.dwItemSpec,
+            tags ? GetItemFullPath(realIndex) : UString(), newest);
+      }
+      result = CDRF_DODEFAULT;
+      return true;
   }
   return false;
 }
@@ -817,7 +853,7 @@ void CPanel::Refresh_StatusBar()
   const int focusedItem = _listView.GetFocusedItem();
   wchar_t sizeString[32];
   sizeString[0] = 0;
-  wchar_t dateString[32];
+  wchar_t dateString[64];
   dateString[0] = 0;
   if (focusedItem >= 0 && _listView.GetSelectedCount() > 0)
   {
@@ -831,6 +867,7 @@ void CPanel::Refresh_StatusBar()
         char dateString2[64];
         dateString2[0] = 0;
         ConvertPropertyToShortString2(dateString2, prop, kpidMTime);
+        NBlunt::Time_FixText(dateString2);
         for (unsigned i = 0;; i++)
         {
           char c = dateString2[i];

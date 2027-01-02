@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0 - 2027-01-02
+
+### Added
+- Download manager for links, magnet links and torrents: pause and continue, categories, speed limit, slow mode, and a scan of finished files. It uses aria2
+- BluntTree: a folder list next to a map of tiles that shows what takes up space
+- A Settings window with search
+- Sidebar sections for cloud folders, Linux (WSL), the network and color tags. Each section can be closed or hidden
+- Color tags for files and folders. Click a tag to list its files, also after they were renamed or moved on the same drive
+- Eject buttons for USB drives, memory cards and discs
+- Seven app icons to choose from, or your own `.ico` file, and seven accent colors
+- View button: details, list, small, large and extra large icons, sort order, and the size of text and buttons
+- The Downloads folder shows new files first and highlights the newest one. Both can be turned off
+- Settings to replace File Explorer, start with Windows, and choose the commands of the right-click menu
+
+### Changed
+- Clearer glass on Windows 10, with four strengths
+- Sizes are shown in KB, MB and GB
+- Times are shown with AM and PM. The 24-hour clock is a setting
+- The sidebar can be resized by dragging its edge
+
 ## 1.1.1 - 2027-01-02
 
 ### Fixed

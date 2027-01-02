@@ -61,7 +61,7 @@ if ($Update) {
   }
   foreach ($m in $moved) { Remove-Item -LiteralPath $m[1] -Force -ErrorAction SilentlyContinue }
 } else {
-  Get-Process BluntFileBrowser, BzG, 7zG -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dst\*" } | Stop-Process -Force
+  Get-Process BluntFileBrowser, BzG, 7zG, aria2c -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dst\*" } | Stop-Process -Force
   Start-Sleep -Milliseconds 500
   Copy-Item (Join-Path $src '*') $dst -Recurse -Force
 }
@@ -192,7 +192,7 @@ $un = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BluntFileBrowse
 New-Item -Path $un -Force | Out-Null
 Set-ItemProperty $un 'DisplayName' 'BluntFileBrowser'
 Set-ItemProperty $un 'DisplayIcon' $exe
-Set-ItemProperty $un 'DisplayVersion' '1.1.1'
+Set-ItemProperty $un 'DisplayVersion' '1.2.0'
 Set-ItemProperty $un 'InstallLocation' $dst
 Set-ItemProperty $un 'Publisher' 'BluntFileBrowser'
 Set-ItemProperty $un 'UninstallString' "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dst\Uninstall.ps1`""

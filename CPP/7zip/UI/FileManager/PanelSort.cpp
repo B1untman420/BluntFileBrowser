@@ -187,7 +187,8 @@ int CALLBACK CompareItems(LPARAM lParam1, LPARAM lParam2, LPARAM lpData)
 
   const bool isDir1 = panel->IsItem_Folder((unsigned)lParam1);
   const bool isDir2 = panel->IsItem_Folder((unsigned)lParam2);
-  if (isDir1 != isDir2)
+  // Downloads: new folders and files are mixed, so the newest item is first
+  if (isDir1 != isDir2 && !(panel->_bluntOrder.NewestFirst && panel->_sortID == kpidCTime))
     return isDir1 ? -1 : 1;
 
   /*
